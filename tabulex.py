@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 juhyeonglee0409. MIT License: https://github.com/juhyeonglee0409/Tabulex/blob/main/LICENSE
+# Copyright (c) 2026 juhyeonglee0409. MIT License: https://github.com/juhyeonglee0409/tabulex/blob/main/LICENSE
 """Tabulex: check decision records and generate docs/decisions/CURRENT.md.
 
   python3 tabulex.py init --lang en      set up a repository; needs the template folders next to this file
@@ -12,7 +12,7 @@
 
 Run it from the root of your repository, or pass --root. It needs Git, Python 3.9+ and PyYAML.
 Exit code: 1 if something is blocked, 0 if there are only warnings.
-The rules are in RULES.md at https://github.com/juhyeonglee0409/Tabulex
+The rules are in RULES.md at https://github.com/juhyeonglee0409/tabulex
 """
 
 from __future__ import annotations
@@ -31,8 +31,8 @@ try:
 except ImportError:
     sys.exit("tabulex: PyYAML is missing. Install it: python3 -m pip install PyYAML")
 
-VERSION = "1.7.4"
-HOME = "https://github.com/juhyeonglee0409/Tabulex"
+VERSION = "1.7.5"
+HOME = "https://github.com/juhyeonglee0409/tabulex"
 FOLDER = "docs/decisions"
 INACTIVE = "docs/decisions/inactive"  # proposals and decisions that lost their force
 EVIDENCE = "docs/evidence"  # raw output that a decision rests on, in one folder per decision

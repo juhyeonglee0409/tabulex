@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.5
+
+The rules and the checks are the same.
+
+**Changed**
+
+- The repository is now called `tabulex`, in lowercase. The old address still works.
+- The README says what the name means, and that `pip install tabulex` installs an unrelated project.
+
+**To update a copy**
+
+There is nothing you need to do. The tool is the same except for its version number and the address it names.
+
 ## 1.7.4
 
 **Fixed**

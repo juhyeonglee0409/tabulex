@@ -1,6 +1,6 @@
 # 연구와 배포를 기록하는 방법
 
-이 저장소는 [Tabulex](https://github.com/juhyeonglee0409/Tabulex)의 확장형을 쓴다. 결정만으로는 알 수 없는 두 가지에 답한다. 이 결정은 무엇을 근거로 했나, 그리고 실제로 반영됐나. 결정을 적는 방법은 그대로 [README.md](README.md)에 있다.
+이 저장소는 [Tabulex](https://github.com/juhyeonglee0409/tabulex)의 확장형을 쓴다. 결정만으로는 알 수 없는 두 가지에 답한다. 이 결정은 무엇을 근거로 했나, 그리고 실제로 반영됐나. 결정을 적는 방법은 그대로 [README.md](README.md)에 있다.
 
 평소에 읽는 것은 달라지지 않는다. 시작할 때는 `CURRENT.md`와 `STATUS.md`만 읽는다. 연구와 배포 기록은 작업에 필요할 때만 연다.
 

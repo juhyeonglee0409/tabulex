@@ -1,6 +1,6 @@
 # Recording studies and releases
 
-This repository uses the extended form of [Tabulex](https://github.com/juhyeonglee0409/Tabulex). It answers two questions that decisions alone leave open: what does this rest on, and is it live yet? [README.md](README.md) still says how to write a decision.
+This repository uses the extended form of [Tabulex](https://github.com/juhyeonglee0409/tabulex). It answers two questions that decisions alone leave open: what does this rest on, and is it live yet? [README.md](README.md) still says how to write a decision.
 
 Day to day, nothing changes. `CURRENT.md` and `STATUS.md` stay the only pages to read at the start. Open a study or a release only when a task needs it.
 

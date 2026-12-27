@@ -2,6 +2,8 @@
 
 Records that tell an AI agent which rules are in force and what is going on **now**.
 
+Tabulex (tabula + lex): a tablet of the laws in force. Rome posted its laws where everyone could read them. Tabulex does the same for your AI agents.
+
 [Rules](RULES.md) · [Recording guide](template/docs/decisions/README.md) · 한국어 [규칙](RULES.ko.md), [기록 안내서](template-ko/docs/decisions/README.md) · [Example](example/) · [Changelog](CHANGELOG.md)
 
 When several AI agents work on a project one after another, decisions go wrong in familiar ways:
@@ -64,12 +66,13 @@ You need Git, Python 3.9 or later and PyYAML. In the top folder of your reposito
 
 ```bash
 dir=$(mktemp -d)
-git clone --depth 1 --branch v1.7.4 https://github.com/juhyeonglee0409/Tabulex "$dir"
+git clone --depth 1 --branch v1.7.5 https://github.com/juhyeonglee0409/tabulex "$dir"
 python3 -m pip install PyYAML
 python3 "$dir/tabulex.py" init
 ```
 
-This installs version 1.7.4 and not whatever was changed last. For records in Korean, use `init --lang ko`.
+This installs version 1.7.5 and not whatever was changed last. For records in Korean, use `init --lang ko`.
+This project is not on PyPI. `pip install tabulex` installs an unrelated one.
 If pip refuses because the environment is externally managed, as with Python from Homebrew, add `--user --break-system-packages` to its command.
 
 `init` copies the tool, the [template](template/) and a GitHub Actions workflow. It adds the entry text to `AGENTS.md` and `CLAUDE.md`, and leaves what is already in them as it is. If any other file is already there, it stops and changes nothing. Then:
@@ -100,7 +103,7 @@ If AI agents create your repositories, tell them once. Put this where your agent
 ```text
 When you create a repository for me, or start work in one that is still empty, set up Tabulex first.
 Skip it in forks, copies of other people's repositories and throwaway experiments, and if docs/decisions/ exists. In a repository that already has content, ask me first.
-How: follow "Set it up" at https://github.com/juhyeonglee0409/Tabulex. Then ask me what the project is and whether it is active.
+How: follow "Set it up" at https://github.com/juhyeonglee0409/tabulex. Then ask me what the project is and whether it is active.
 ```
 
 In Korean:
@@ -108,7 +111,7 @@ In Korean:
 ```text
 내 저장소를 새로 만들거나 아직 비어 있는 저장소에서 작업을 시작할 때는 먼저 Tabulex를 설치한다.
 포크, 남의 저장소를 복사한 것, 금방 버릴 실험, 이미 docs/decisions/가 있는 저장소에는 설치하지 않는다. 이미 내용이 있는 저장소라면 먼저 나에게 묻는다.
-방법: https://github.com/juhyeonglee0409/Tabulex 의 "Set it up"을 따르고, init에 --lang ko를 붙인다. 설치한 뒤 어떤 프로젝트인지, 지금 진행 중인지 나에게 묻는다.
+방법: https://github.com/juhyeonglee0409/tabulex 의 "Set it up"을 따르고, init에 --lang ko를 붙인다. 설치한 뒤 어떤 프로젝트인지, 지금 진행 중인지 나에게 묻는다.
 ```
 
 ## "Why didn't we use that?"
@@ -183,7 +186,7 @@ It does not understand sentences. It cannot tell that a guide states an old rule
 
 ## Status
 
-Version 1.7.4 ([changes](CHANGELOG.md)). The decision files have been set up in four real projects, and the status page with the state of the project in three. Evidence folders have not been used in real work yet.
+Version 1.7.5 ([changes](CHANGELOG.md)). The decision files have been set up in four real projects, and the status page with the state of the project in three. Evidence folders have not been used in real work yet.
 
 The [extended form](#studies-and-releases) follows the record system of a larger project. About 400 of its records fit into this form in a trial, but nobody has worked with it yet.
 
