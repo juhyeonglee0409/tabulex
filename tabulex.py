@@ -933,15 +933,10 @@ def check_state(root, config, decisions, report):
         report.warnings.append(f"{name}: the owner last confirmed the state of the project {days} days ago. Ask whether it still holds")
 
 
-def compare(root, base, config, decisions, report, extra):
-    """Compare with the decisions at base: which are new, replaced, dropped, rewritten or deleted."""
-    fork = git(root, "merge-base", base, "HEAD").stdout.strip() or base
-    listing = git(root, "ls-tree", "-r", "--name-only", fork, f"{FOLDER}/")
-    if listing.returncode:
-        report.errors.append(f"cannot read the base commit: {base}")
-        return
+def compare_settled(root, fork, names, decisions, extra, report):
+    """Compare every settled decision at fork with what it is now. Returns the statuses it had, and what moved or left the pages."""
     before, moved, hidden, files = {}, [], [], {x.name for x in record_files(root)}
-    for name in listing.stdout.splitlines():
+    for name in names:
         path = Path(name)
         if path.suffix != ".md" or path.name in NOT_RECORDS or path.parent.as_posix() not in (FOLDER, INACTIVE):
             continue
@@ -956,36 +951,41 @@ def compare(root, base, config, decisions, report, extra):
             report.errors.append(f"{path.name}: a settled decision was deleted")
         elif path.stem in decisions:
             new = decisions[path.stem]
-            changed = [x for x in FROZEN if old.get(x) != new.meta.get(x)]
-            if changed:
-                report.errors.append(f"{path.name}: a settled decision was rewritten ({', '.join(changed)}). Supersede it instead")
-            was = str(old.get("status"))
-            if new.status == "accepted" and (was in ("rejected", "deprecated") or SUPERSEDED.fullmatch(was)):
-                report.errors.append(f"{path.name}: a decision that was {was} is in force again. Put it back and write a new decision")
-            if new.status == "proposed":
-                report.errors.append(f"{path.name}: a settled decision was turned back into a proposal")
-            if old.get("status") == "accepted" and new.status == "rejected":
-                report.errors.append(f"{path.name}: an accepted decision cannot become rejected. Use deprecated and give the reason")
+            compare_one(path.name, old, body, new, report)
             compare_links(old, new, {**decisions, **extra}, report)
             if old.get("status") == new.status == "accepted":
                 if new.meta.get("enforced-by") and not old.get("enforced-by"):
                     hidden.append(new)
                 if old.get("area") != new.meta["area"]:
                     moved.append(f"{path.stem} ({old.get('area')} > {new.meta['area']})")
-            lost = [x for x in ruled_out(body) if x not in ruled_out(new.body)]
-            if lost or without_later_notes(body) != without_later_notes(new.body):
-                report.warnings.append(f"{path.name}: the body of a settled decision changed. Make sure it is only a correction")
-    if config["extended"]:
-        compare_extra(root, base, fork, decisions, extra, report)
+    return before, moved, hidden
+
+
+def compare_one(name, old, body, new, report):
+    """Block a settled decision that was rewritten or whose status went back. Warn when its body changed."""
+    changed, was = [x for x in FROZEN if old.get(x) != new.meta.get(x)], str(old.get("status"))
+    if changed:
+        report.errors.append(f"{name}: a settled decision was rewritten ({', '.join(changed)}). Supersede it instead")
+    if new.status == "accepted" and (was in ("rejected", "deprecated") or SUPERSEDED.fullmatch(was)):
+        report.errors.append(f"{name}: a decision that was {was} is in force again. Put it back and write a new decision")
+    if new.status == "proposed":
+        report.errors.append(f"{name}: a settled decision was turned back into a proposal")
+    if was == "accepted" and new.status == "rejected":
+        report.errors.append(f"{name}: an accepted decision cannot become rejected. Use deprecated and give the reason")
+    lost = [x for x in ruled_out(body) if x not in ruled_out(new.body)]
+    if lost or without_later_notes(body) != without_later_notes(new.body):
+        report.warnings.append(f"{name}: the body of a settled decision changed. Make sure it is only a correction")
+
+
+def compare_evidence(root, fork, report):
     raw = git(root, "diff", "-z", "--name-only", "--no-renames", "--relative", "--diff-filter=MDT", fork, "--", f"{EVIDENCE}/").stdout
     for name in filter(None, raw.split("\0")):
         report.errors.append(f"{name}: evidence was changed or deleted. Put it back, and add new results as a new file. "
                              "If it held a secret or personal data, leave it out and tell the owner")
-    new = [d for d in decisions.values() if d.status == "accepted" and before.get(d.id) != "accepted"]
-    gone = [d for d in decisions.values() if d.status != "accepted" and before.get(d.id) == "accepted"]
-    for d in hidden + [x for x in new if x.meta.get("enforced-by")]:
-        report.warnings.append(f"{d.id}: its rules are not on the rules pages because {d.meta['enforced-by']} checks them. "
-                               "Make sure the check covers every one")
+
+
+def compare_new(new, decisions, config, report):
+    """Check the decisions that came into force: same scope as another, and whether the owner settled them."""
     for d in new:
         same = [x.id for x in decisions.values() if x.status == "accepted" and plain(x.meta["scope"]) == plain(d.meta["scope"])
                 and (x not in new or new.index(x) < new.index(d))]
@@ -1000,6 +1000,25 @@ def compare(root, base, config, decisions, report, extra):
             report.warnings.append(f"{d.id}: newly in force without the owner's own words. Ask the owner to confirm it")
         else:
             report.errors.append(f"{d.id}: a new decision needs the owner's own words. Copy them, or leave it proposed until the owner confirms it")
+
+
+def compare(root, base, config, decisions, report, extra):
+    """Compare with the decisions at base: which are new, replaced, dropped, rewritten or deleted."""
+    fork = git(root, "merge-base", base, "HEAD").stdout.strip() or base
+    listing = git(root, "ls-tree", "-r", "--name-only", fork, f"{FOLDER}/")
+    if listing.returncode:
+        report.errors.append(f"cannot read the base commit: {base}")
+        return
+    before, moved, hidden = compare_settled(root, fork, listing.stdout.splitlines(), decisions, extra, report)
+    if config["extended"]:
+        compare_extra(root, base, fork, decisions, extra, report)
+    compare_evidence(root, fork, report)
+    new = [d for d in decisions.values() if d.status == "accepted" and before.get(d.id) != "accepted"]
+    gone = [d for d in decisions.values() if d.status != "accepted" and before.get(d.id) == "accepted"]
+    for d in hidden + [x for x in new if x.meta.get("enforced-by")]:
+        report.warnings.append(f"{d.id}: its rules are not on the rules pages because {d.meta['enforced-by']} checks them. "
+                               "Make sure the check covers every one")
+    compare_new(new, decisions, config, report)
     for d in gone:
         if d.status == "deprecated":
             report.warnings.append(f"{d.id}: dropped without a replacement. Make sure the owner decided this")
