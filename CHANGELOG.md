@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.4
+
+**Fixed**
+
+- A force push to the main branch could rewrite or delete settled decisions and still pass on GitHub. The old commit was gone, so the workflow compared the new one with itself. It now gets the old commit from GitHub and compares with it directly. If it cannot get it, the check fails and says that nothing was compared.
+
+**Added**
+
+- `check --base <commit> --exact` compares with that very commit. Without `--exact`, `check` compares with the last commit that both histories share, which is right for a branch but hides what a force push threw away.
+- Every version from this one on has a tag, such as `v1.7.4`, and the install command uses it.
+
+**To update a copy**
+
+1. Replace `scripts/tabulex.py`.
+2. In `.github/workflows/decisions.yml`, replace what is under `run: |` in the last step with the text in the [template](template/.github/workflows/decisions.yml). Do both in one commit, because older versions of the tool do not know `--exact`.
+
 ## 1.7.3
 
 What a session finds out in the middle of its work now has a place.

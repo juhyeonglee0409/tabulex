@@ -64,12 +64,12 @@ You need Git, Python 3.9 or later and PyYAML. In the top folder of your reposito
 
 ```bash
 dir=$(mktemp -d)
-git clone --depth 1 https://github.com/juhyeonglee0409/Tabulex "$dir"
+git clone -q --depth 1 --branch v1.7.4 https://github.com/juhyeonglee0409/Tabulex "$dir"
 python3 -m pip install PyYAML
 python3 "$dir/tabulex.py" init
 ```
 
-For records in Korean, use `init --lang ko`.
+This installs version 1.7.4 and not whatever was changed last. For records in Korean, use `init --lang ko`.
 If pip refuses because the environment is externally managed, as with Python from Homebrew, add `--user --break-system-packages` to its command.
 
 `init` copies the tool, the [template](template/) and a GitHub Actions workflow. It adds the entry text to `AGENTS.md` and `CLAUDE.md`, and leaves what is already in them as it is. If any other file is already there, it stops and changes nothing. Then:
@@ -91,7 +91,7 @@ If pip refuses because the environment is externally managed, as with Python fro
    python3 scripts/tabulex.py check
    ```
 
-From the second commit on, run `check --base main` to also see which rules were added, dropped or rewritten. The template includes a GitHub Actions workflow that does this on every push. Already have a decision log? See [Moving from an old log](RULES.md#moving-from-an-old-log).
+From the second commit on, run `check --base main` to also see which rules were added, dropped or rewritten. The template includes a GitHub Actions workflow that does this on every push, also after a force push. Already have a decision log? See [Moving from an old log](RULES.md#moving-from-an-old-log).
 
 ### In every new repository
 
@@ -183,7 +183,7 @@ It does not understand sentences. It cannot tell that a guide states an old rule
 
 ## Status
 
-Version 1.7.3 ([changes](CHANGELOG.md)). The decision files have been set up in four real projects, and the status page with the state of the project in three. Evidence folders have not been used in real work yet, and nothing here has been used for a long time.
+Version 1.7.4 ([changes](CHANGELOG.md)). The decision files have been set up in four real projects, and the status page with the state of the project in three. Evidence folders have not been used in real work yet, and nothing here has been used for a long time.
 
 The [extended form](#studies-and-releases) follows the record system of a larger project. About 400 of its records fit into this form in a trial, but nobody has worked with it yet.
 

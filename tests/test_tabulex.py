@@ -56,12 +56,12 @@ class Case(unittest.TestCase):
     def current(self):
         return (self.root / "docs/decisions/CURRENT.md").read_text(encoding="utf-8")
 
-    def check(self, base=None, build=True):
+    def check(self, base=None, build=True, exact=False):
         if build:
             config, found = tool.load(self.root, tool.Report())
             for name, text in tool.render(config, found).items():
                 self.write(f"docs/decisions/{name}", text)
-        return tool.check(self.root, base)
+        return tool.check(self.root, base, exact)
 
     def blocked(self, words, **kwargs):
         errors = self.check(**kwargs).errors
@@ -1402,8 +1402,15 @@ class ThisRepository(unittest.TestCase):
             alone = Path(temp) / "tabulex.py"
             shutil.copy(ROOT / "tabulex.py", alone)
             result = subprocess.run([sys.executable, str(alone), "init", "--root", str(root)], capture_output=True, text=True, encoding="utf-8")
-            self.assertIn("git clone", result.stderr)
+            self.assertIn(f"git clone -q --depth 1 --branch v{tool.VERSION} ", result.stderr)
         self.assertEqual(self.files(root), {})
+
+    def test_the_install_command_names_this_version(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"git clone .*--branch (\S+)", text), [f"v{tool.VERSION}"])
+        self.assertEqual(text.count("git clone"), 1)
+        self.assertEqual(set(re.findall(r"[Vv]ersion (\d+\.\d+\.\d+)", text)), {tool.VERSION})
+        self.assertIn(f"# Changelog\n\n## {tool.VERSION}\n", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
 
     def test_the_example_starts_like_the_template(self):
         title, text = (ROOT / "example/AGENTS.md").read_text(encoding="utf-8").split("\n\n", 1)
@@ -1477,6 +1484,114 @@ class ThisRepository(unittest.TestCase):
                 if title:
                     titles = re.findall(r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.M)
                     self.assertIn(title, [re.sub(r"[^\w\- ]", "", x.lower()).replace(" ", "-") for x in titles], f"{path.name}: {link}")
+
+
+@unittest.skipIf(os.name == "nt", "the workflow runs in bash")
+class Workflow(Case):
+    """Run the last step of the workflow the way GitHub does, in a clone that is made after the push."""
+
+    def setUp(self):
+        super().setUp()
+        self.add(A)
+        self.check()
+        self.write("scripts/tabulex.py", (ROOT / "tabulex.py").read_text(encoding="utf-8"))
+        self.commit()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.hub, self.clone = Path(temp.name) / "hub.git", Path(temp.name) / "clone"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.hub)], check=True)
+        subprocess.run(["git", "-C", str(self.hub), "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+        self.git("remote", "add", "origin", self.hub.as_uri())
+        self.push()
+        self.before = self.head()
+        text = (ROOT / "template/.github/workflows/decisions.yml").read_text(encoding="utf-8")
+        self.script = re.sub(r"^ {10}", "", text.split("        run: |\n")[1], flags=re.M).replace("python ", f'"{sys.executable}" ')
+
+    def head(self):
+        return subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    def push(self, branch="main"):
+        self.git("push", "-q", "--force", "origin", f"HEAD:{branch}")
+
+    def run_step(self, before, branch="main"):
+        shutil.rmtree(self.clone, ignore_errors=True)
+        subprocess.run(["git", "clone", "-q", "-b", branch, self.hub.as_uri(), str(self.clone)], check=True, capture_output=True)
+        env = {**os.environ, "GITHUB_REF": f"refs/heads/{branch}", "MAIN": "main", "BEFORE": before}
+        result = subprocess.run(["bash", "-e", "-c", self.script], cwd=self.clone, env=env, capture_output=True, text=True, encoding="utf-8")
+        return result.returncode, result.stdout + result.stderr
+
+    def rewrite(self):
+        self.add(A, rules=["Another rule"])
+        self.check()
+        self.git("add", "-A")
+
+    def test_push(self):
+        self.rewrite()
+        self.git("commit", "-qm", "rewrite")
+        self.push()
+        code, said = self.run_step(self.before)
+        self.assertEqual(code, 1)
+        self.assertIn("was rewritten (rule)", said)
+
+    def test_force_push(self):
+        self.rewrite()
+        self.git("commit", "-q", "--amend", "-m", "rewrite")
+        self.push()
+        code, said = self.run_step(self.before)
+        self.assertEqual(code, 1)
+        self.assertIn("was rewritten (rule)", said)
+
+    def test_force_push_that_drops_the_last_commit(self):
+        self.add(B)
+        self.check()
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second decision")
+        self.push()
+        before = self.head()
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.push()
+        code, said = self.run_step(before)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{B}.md: a settled decision was deleted", said)
+
+    def test_force_push_without_a_change_passes(self):
+        self.git("commit", "-q", "--amend", "-m", "better message")
+        self.push()
+        code, said = self.run_step(self.before)
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("not compared", said)
+
+    def test_the_old_commit_cannot_be_fetched(self):
+        code, said = self.run_step("1234567890" * 4)
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing was compared", said)
+
+    def test_first_push_and_a_run_by_hand(self):
+        for before in ("0" * 40, ""):
+            code, said = self.run_step(before)
+            self.assertEqual(code, 0, said)
+            self.assertIn("not compared with an earlier commit", said)
+
+    def test_branch(self):
+        self.git("checkout", "-q", "-b", "work")
+        self.rewrite()
+        self.git("commit", "-qm", "rewrite")
+        self.push("work")
+        code, said = self.run_step("0" * 40, "work")
+        self.assertEqual(code, 1)
+        self.assertIn("was rewritten (rule)", said)
+
+    def test_work_on_main_does_not_count_against_a_branch(self):
+        self.git("checkout", "-q", "-b", "work")
+        self.push("work")
+        self.git("checkout", "-q", "main")
+        self.add(B)
+        self.check()
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second decision")
+        self.push()
+        code, said = self.run_step(self.before, "work")
+        self.assertEqual(code, 0, said)
 
 
 if __name__ == "__main__":

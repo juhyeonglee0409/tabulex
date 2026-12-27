@@ -149,6 +149,7 @@ The tool blocks only problems that have one right answer.
 | Evidence that was changed or deleted, that Git ignores, or that no decision names | | |
 
 - Compare with your main branch: `check --base main`. Only then can the tool see which rules were added, dropped, moved or rewritten. It lists them so that the owner can confirm them.
+- On the main branch itself, compare with the commit that was there before the push: `check --base <commit> --exact`. Without `--exact`, a force push hides what it changed. The GitHub Actions workflow does this.
 - A warning goes away once the branch is merged. So a rule that the owner did not settle also says "Settled by" and the name on the rules page.
 - The tool searches every file that Git does not ignore for old IDs. List files and folders that only record the past under `history` in `config.yml`.
 - Run the checker before you commit, and again in CI. Make it a separate job so that other failing tests cannot hide it.

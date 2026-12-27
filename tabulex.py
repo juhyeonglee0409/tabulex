@@ -31,7 +31,7 @@ try:
 except ImportError:
     sys.exit("tabulex: PyYAML is missing. Install it: python3 -m pip install PyYAML")
 
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 HOME = "https://github.com/juhyeonglee0409/Tabulex"
 FOLDER = "docs/decisions"
 INACTIVE = "docs/decisions/inactive"  # proposals and decisions that lost their force
@@ -1002,12 +1002,16 @@ def compare_new(new, decisions, config, report):
             report.errors.append(f"{d.id}: a new decision needs the owner's own words. Copy them, or leave it proposed until the owner confirms it")
 
 
-def compare(root, base, config, decisions, report, extra):
-    """Compare with the decisions at base: which are new, replaced, dropped, rewritten or deleted."""
-    fork = git(root, "merge-base", base, "HEAD").stdout.strip() or base
+def compare(root, base, config, decisions, report, extra, exact=False):
+    """Compare with the decisions at base: which are new, replaced, dropped, rewritten or deleted.
+
+    A branch is compared with the point where it left base, so that later work on base does not count as a change.
+    After a force push that point lies before the commits that were thrown away. exact compares with base itself."""
+    fork = "" if exact else git(root, "merge-base", base, "HEAD").stdout.strip()
+    fork = fork or base
     listing = git(root, "ls-tree", "-r", "--name-only", fork, f"{FOLDER}/")
     if listing.returncode:
-        report.errors.append(f"cannot read the base commit: {base}")
+        report.errors.append(f"cannot read the base commit: {base}. Nothing was compared, so a rewritten or deleted decision would not show")
         return
     before, moved, hidden = compare_settled(root, fork, listing.stdout.splitlines(), decisions, extra, report)
     if config["extended"]:
@@ -1096,7 +1100,7 @@ def build(root):
     return report
 
 
-def check(root, base=None):
+def check(root, base=None, exact=False):
     report = Report()
     config, decisions = load(root, report)
     archive = archived_ids(root, config, report)
@@ -1109,7 +1113,7 @@ def check(root, base=None):
     check_status(root, config, report)
     check_state(root, config, decisions, report)
     if base:
-        compare(root, base, config, decisions, report, extra)
+        compare(root, base, config, decisions, report, extra, exact)
     else:
         report.notes.append("not compared with an earlier commit. Add --base main to see rules added, dropped or rewritten")
     pages = render(config, decisions)
@@ -1199,7 +1203,7 @@ def extend(root):
     if config["extended"]:
         raise SystemExit("tabulex: the extended form is already on. Nothing was changed")
     if not text.exists():
-        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone --depth 1 {HOME}")
+        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone -q --depth 1 --branch v{VERSION} {HOME}")
     if guide.exists() or re.search(r"^extended *:", read(settings), re.M):
         raise SystemExit("tabulex: EXTENDED.md or the setting 'extended' is already there. Nothing was changed. Set 'extended: true' by hand")
     comment, line = TEXT[language]["extended"]
@@ -1218,7 +1222,7 @@ def init(root, language, extended=False):
     source, root = Path(__file__).resolve().parent, root.resolve()
     templates = [source / x for x in ("template", "template-ko")[:2 if language == "ko" else 1]]
     if not all(x.is_dir() for x in templates):
-        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone --depth 1 {HOME}")
+        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone -q --depth 1 --branch v{VERSION} {HOME}")
     top = git(root, "rev-parse", "--show-toplevel")
     if top.returncode:
         raise SystemExit(f"tabulex: {root} is not a Git repository. Run git init first")
@@ -1281,12 +1285,16 @@ def main():
     parser.add_argument("id", nargs="?", help="the record to look at, for impact and done")
     parser.add_argument("--extended", action="store_true", help="for init: also record studies and releases")
     parser.add_argument("--base", help="branch or commit to compare with, such as main")
+    parser.add_argument("--exact", action="store_true",
+                        help="with --base: compare with that very commit, also if a force push has removed it from the history")
     parser.add_argument("--lang", choices=tuple(TEXT), default="en", help="language of the records that init sets up (default: en)")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository root (default: current folder)")
     parser.add_argument("--version", action="version", version=f"tabulex {VERSION}")
     args = parser.parse_args()
     if (args.command in ("impact", "done")) != bool(args.id):
         parser.error(f"{args.command} " + ("takes no id" if args.id else "needs the id of a decision"))
+    if args.exact and not args.base:
+        parser.error("--exact needs --base")
     if args.command == "init":
         report = init(args.root, args.lang, args.extended)
     elif args.command == "done":
@@ -1295,7 +1303,7 @@ def main():
         report, found = impact(args.root, args.id)
         print("\n".join(found))
     else:
-        report = build(args.root) if args.command == "build" else check(args.root, args.base)
+        report = build(args.root) if args.command == "build" else check(args.root, args.base, args.exact)
     for label, items in (("BLOCK", report.errors), ("WARN", report.warnings), ("NOTE", report.notes)):
         for item in items:
             print(f"{label:5}  {item}")

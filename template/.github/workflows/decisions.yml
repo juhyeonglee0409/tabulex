@@ -23,6 +23,13 @@ jobs:
           BEFORE: ${{ github.event.before }}
           MAIN: ${{ github.event.repository.default_branch }}
         run: |
-          if [ "$GITHUB_REF" = "refs/heads/$MAIN" ]; then base=$BEFORE; else base="origin/$MAIN"; fi
-          git cat-file -e "$base^{commit}" 2>/dev/null || base=HEAD
-          python scripts/tabulex.py check --base "$base"
+          if [ "$GITHUB_REF" != "refs/heads/$MAIN" ]; then
+            set -- --base "origin/$MAIN"
+          elif [ -z "${BEFORE//0/}" ]; then
+            set --  # the first push: there is nothing to compare with
+          else
+            # After a force push no branch holds the old commit any more, so get it by its number.
+            git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch -q origin "$BEFORE" || true
+            set -- --base "$BEFORE" --exact
+          fi
+          python scripts/tabulex.py check "$@"
