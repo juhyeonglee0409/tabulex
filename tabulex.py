@@ -1203,7 +1203,7 @@ def extend(root):
     if config["extended"]:
         raise SystemExit("tabulex: the extended form is already on. Nothing was changed")
     if not text.exists():
-        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone -q --depth 1 --branch v{VERSION} {HOME}")
+        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone --depth 1 --branch v{VERSION} {HOME}")
     if guide.exists() or re.search(r"^extended *:", read(settings), re.M):
         raise SystemExit("tabulex: EXTENDED.md or the setting 'extended' is already there. Nothing was changed. Set 'extended: true' by hand")
     comment, line = TEXT[language]["extended"]
@@ -1222,7 +1222,7 @@ def init(root, language, extended=False):
     source, root = Path(__file__).resolve().parent, root.resolve()
     templates = [source / x for x in ("template", "template-ko")[:2 if language == "ko" else 1]]
     if not all(x.is_dir() for x in templates):
-        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone -q --depth 1 --branch v{VERSION} {HOME}")
+        raise SystemExit(f"tabulex: init needs the template folders next to tabulex.py. Get them: git clone --depth 1 --branch v{VERSION} {HOME}")
     top = git(root, "rev-parse", "--show-toplevel")
     if top.returncode:
         raise SystemExit(f"tabulex: {root} is not a Git repository. Run git init first")

@@ -205,7 +205,7 @@ Write the change and its reason in [CHANGELOG.md](CHANGELOG.md), raise the versi
 - The tool compares topics and scopes as text. It misses two decisions on the same question that use different words.
 - Splitting shortens what an agent reads at once. A project with many rules still has many rules.
 - The tool warns about an old confirmation only when someone runs it, and nobody runs it in a project that stopped. The agent has to look at the date itself.
-- The 4,000 characters, the 7 days and the 30 days are rough choices, not measured values. The rules as a whole have not been used for a long time yet.
+- The 4,000 characters, the 7 days and the 30 days are rough choices, not measured values.
 - Conversations are not kept in the repository. Claude Code deletes the ones on your computer after 30 days unless you raise [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference).
 
 ## Sources

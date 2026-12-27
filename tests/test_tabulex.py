@@ -1402,7 +1402,7 @@ class ThisRepository(unittest.TestCase):
             alone = Path(temp) / "tabulex.py"
             shutil.copy(ROOT / "tabulex.py", alone)
             result = subprocess.run([sys.executable, str(alone), "init", "--root", str(root)], capture_output=True, text=True, encoding="utf-8")
-            self.assertIn(f"git clone -q --depth 1 --branch v{tool.VERSION} ", result.stderr)
+            self.assertIn(f"git clone --depth 1 --branch v{tool.VERSION} ", result.stderr)
         self.assertEqual(self.files(root), {})
 
     def test_the_install_command_names_this_version(self):
