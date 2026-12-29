@@ -1415,11 +1415,27 @@ class ThisRepository(unittest.TestCase):
         self.assertEqual(self.files(root), {})
 
     def test_the_install_command_names_this_version(self):
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"git clone .*--branch (\S+)", text), [f"v{tool.VERSION}"])
-        self.assertEqual(text.count("git clone"), 1)
-        self.assertEqual(set(re.findall(r"[Vv]ersion (\d+\.\d+\.\d+)", text)), {tool.VERSION})
-        self.assertIn(f"# Changelog\n\n## {tool.VERSION}\n", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertEqual(tool.VERSION, "2.0.0-alpha.1")
+        executable = subprocess.run([sys.executable, str(ROOT / "tabulex.py"), "--version"],
+                                    check=True, capture_output=True, text=True)
+        self.assertEqual(executable.stdout.strip(), f"tabulex {tool.VERSION}")
+        self.assertFalse(executable.stderr)
+        expected = [(f"v{tool.VERSION}", tool.HOME, "$alpha_dir"), ("v1.7.6", tool.HOME, "$dir")]
+        for lang in ("", ".ko"):
+            text = (ROOT / ("README" + lang + ".md")).read_text(encoding="utf-8")
+            commands = re.findall(r'^git clone --depth 1 --branch (\S+) (\S+) "([^"]+)"$', text, re.M)
+            self.assertEqual(commands, expected)
+            self.assertEqual(text.count("git clone"), len(expected))
+            self.assertIn(f"tabulex {tool.VERSION}", text)
+            self.assertIn('python3 "$alpha_dir/tabulex.py" --version', text)
+            self.assertIn('python3 "$dir/tabulex.py" init', text)
+            guide = (ROOT / ("REVIEW-PILOT" + lang + ".md")).read_text(encoding="utf-8")
+            self.assertIn(tool.VERSION, guide.splitlines()[0])
+            self.assertIn("initial-appointment: phrase", guide)
+        history = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertTrue(history.startswith(f"# Changelog\n\n## {tool.VERSION}\n"))
+        self.assertEqual(history.count("\n## 1.7.6\n"), 1)
+        self.assertEqual(history.count("\n## 1.7.5\n"), 1)
 
     def test_the_example_starts_like_the_template(self):
         title, text = (ROOT / "example/AGENTS.md").read_text(encoding="utf-8").split("\n\n", 1)

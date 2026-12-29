@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import shutil
 import tempfile
 import unittest
 
@@ -29,7 +30,9 @@ class Distribution(unittest.TestCase):
         for suffix, option in (("", ""), (".ko", " --lang ko")):
             text = (ROOT / ("README" + suffix + ".md")).read_text(encoding="utf-8")
             self.assertEqual(re.findall(r"^git clone .*", text, re.M), [
-                f'git clone --depth 1 --branch v{version} https://github.com/juhyeonglee0409/tabulex "$dir"'])
+                f'git clone --depth 1 --branch v{version} https://github.com/juhyeonglee0409/tabulex "$alpha_dir"',
+                'git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "$dir"'])
+            self.assertIn('python3 "$alpha_dir/tabulex.py" setup' + option + "\n", text)
             self.assertIn('python3 "$dir/tabulex.py" init' + option + "\n", text)
 
     def test_project_license_preserved_in_all_four_install_modes(self):
@@ -52,6 +55,37 @@ class Distribution(unittest.TestCase):
         self.assertIn(NOTICE.as_posix(), out)
         self.assertEqual(names, list(sorted(root.rglob("*"))))
         self.assertEqual((root / NOTICE).read_bytes(), b"Keep this\n")
+
+    def test_setup_preserves_project_terms_in_all_four_modes(self):
+        for lang in ("en", "ko"):
+            for extra in ([], ["--extended"]):
+                with self.subTest(lang=lang, extra=extra):
+                    root = self.project()
+                    (root / "LICENSE").write_bytes(b"Project terms")
+                    args = (ROOT / "tabulex.py", "setup", "--lang", lang, *extra)
+                    self.assertIn(NOTICE.as_posix(), self.execute(*args, "--dry-run", cwd=root))
+                    self.assertFalse((root / NOTICE).exists())
+                    self.execute(*args, cwd=root)
+                    self.assertEqual((root / "LICENSE").read_bytes(), b"Project terms")
+                    self.assertEqual((root / NOTICE).read_bytes(), (ROOT / "LICENSE").read_bytes())
+
+    def test_invalid_package_notice_rejected_before_writes(self):
+        for command in ("init", "setup"):
+            for kind in ("absent", "empty", "different", "link"):
+                with self.subTest(command=command, kind=kind):
+                    root, source = self.project(), self.project()
+                    for file in ("tabulex.py", "LICENSE"):
+                        shutil.copy2(ROOT / file, source / file)
+                    shutil.copytree(ROOT / "template", source / "template")
+                    notice = source / "template" / NOTICE
+                    notice.unlink()
+                    if kind == "link":
+                        notice.symlink_to(source / "LICENSE")
+                    if kind in ("empty", "different"):
+                        notice.write_bytes(b"" if kind == "empty" else b"other")
+                    result = self.execute(source / "tabulex.py", command, cwd=root, expected=1)
+                    self.assertIn(NOTICE.name, result)
+                    self.assertEqual([x.name for x in root.iterdir()], [".git"])
 
     def test_notices_follow_a_standalone_script(self):
         src = (ROOT / "tabulex.py").read_text(encoding="utf-8")

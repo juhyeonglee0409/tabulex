@@ -1,4 +1,4 @@
-# Tabulex 1.7.6
+# Tabulex 2.0.0-alpha.1
 
 [English](README.md) · [로마군 이야기](#1-근무-교대) · [구조](#6-타뷸렉스의-구조) · [검사 범위](#8-검사-범위와-한계) · [사용 방법](#10-사용-방법) · [이용 조건](#12-이용-조건)
 
@@ -10,26 +10,31 @@
 | `docs/decisions/CURRENT.md` | `build`가 유효한 규칙과 적용 범위, 근거 링크를 모아 만든다. |
 | `docs/decisions/DL_*.md` | 결정 하나당 파일 하나에 결정권자, 이유, 대체 관계를 남긴다. |
 
+| 선택 기능인 비공개 원장 | 누가 제안하고 전달했는지, 사용자가 어느 부분까지 채택했는지와 그 판단의 근거를 따로 남긴다. |
+
+**실험판** · 설치만 하면 문서 관리부터 시작한다. 원대화의 뜻은 사용자가 지정한 Codex Desktop 신뢰세션 하나가 판단한다. 타뷸렉스가 독립적으로 그 뜻을 검증하는 기능은 아직 없다. [설계 철학](DESIGN.ko.md) · [기존 프로젝트에서 시험하기](REVIEW-PILOT.ko.md)
+
 ## 빠른 시작
 
-Git, Python 3.9 이상과 PyYAML이 필요하다. 지침 생성과 검사는 별도 서버나 AI 호출 없이 로컬에서 실행한다.
-
-새로 설치할 때는 Git 프로젝트 최상위 폴더에서 실행한다. 기존 사용자는 [교체 방법](CHANGELOG.md#176)을 따른다.
+Git, Python 3.9 이상과 PyYAML이 필요하다. 압축을 푼 폴더에서 가상 대화로 먼저 확인해 보자. 사용자가 “이번 버전”이라고 말했는데 모든 버전에 적용된 경우다. 실제 배포는 일어나지 않는다.
 
 ```sh
-dir="$(mktemp -d)"
-git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "$dir"
-python3 "$dir/tabulex.py" init --lang ko
+python3 demo/deploy.py --lang ko
 ```
 
-`docs/STATUS.md`에 실제 상태와 확인 날짜를 적는다. 확정한 규칙이 있다면 [예시](#결정문-예시)에 따라 기록한 뒤 지침을 생성하고 검사한다.
+새 Git 프로젝트 사본에서만 아래 절차를 사용한다. 태그가 공개되기 전에는 처음 두 줄 대신 `alpha_dir`을 압축을 푼 폴더의 절대 경로로 지정한다. 안정판은 [1.7.6 설치](#설치)를 참고한다.
 
 ```sh
-python3 scripts/tabulex.py build
-python3 scripts/tabulex.py check
+alpha_dir="$(mktemp -d)"
+git clone --depth 1 --branch v2.0.0-alpha.1 https://github.com/juhyeonglee0409/tabulex "$alpha_dir"
+python3 "$alpha_dir/tabulex.py" --version
+python3 "$alpha_dir/tabulex.py" setup --lang ko --dry-run
+python3 "$alpha_dir/tabulex.py" setup --lang ko
+python3 scripts/tabulex.py check --documents
+python3 scripts/tabulex.py doctor
 ```
 
-**검사 범위** · `check`는 문서 간 불일치와 잘못된 참조를 찾는다. 이전 커밋과 비교할 때는 `--base`를 지정한다. 기록이 사용자의 원래 의도와 일치하는지는 직접 확인해야 한다.
+버전이 `tabulex 2.0.0-alpha.1`이고 `doctor`의 상태가 `documents`인지 확인한다. 새 설치에서 신뢰세션을 쓰려면 최초 지정 문구를 사용자가 한 번 보낸다. 지정된 프로젝트에서 원장이 보이지 않으면 일반 `check`는 중단된다. `--documents`는 공유 문서만 검사한다.
 
 [MIT 라이선스](LICENSE)
 
@@ -468,19 +473,38 @@ python3 demo/scope.py --lang ko
 
 신뢰세션은 독립적인 검사기가 완성되기 전까지 사용하는 임시 대체재다. 다른 AI를 매번 호출하거나 사용자에게 반복해서 확인하는 부담을 줄일 수 있지만, 신뢰세션 자체가 잘못 판단한 경우까지 독립적으로 검증하지는 못한다.
 
-타뷸렉스 2.0은 별도로 개발 중인 실험판이며 1.7.6에는 포함되어 있지 않다.
+### 이번 버전은 언제부터 모든 버전이 됐을까
+
+사용자가 “이번 버전은 테스트가 통과하면 바로 배포해 줘”라고 답했다. AI가 먼저 제안했던 두 문장이 모두 지침에 남았다. 하나는 0.8.2에 관한 것이고, 다른 하나는 그 뒤에 나올 모든 버전에 관한 것이다.
+
+첫 화면의 [실습](demo/deploy.py)에서 이후 버전의 규칙만 따라가 보자.
+
+| 신뢰세션의 조치 | 사용자 채택 근거 | 현재 효력 |
+| --- | --- | --- |
+| 답변을 두 규칙에 모두 연결했다 | 채택으로 잘못 기록 | 유효 |
+| 답변의 범위를 바로잡았다 | 미확인 | 유효 |
+| 이후 버전에 관한 규칙을 보류했다 | 미확인 | 보류 |
+| 그 규칙을 복구했다 | 미확인 | 유효 |
+
+사용자가 한 말은 처음부터 끝까지 한마디였다. 0.8.2에 관한 지침도 바뀌지 않았다. 바뀐 건 그 한마디를 읽은 쪽의 판단과 이후 버전에 적용할 지침이다.
+
+원문 대조는 첫 번째와 두 번째 해석을 모두 통과시킨다. 인용한 문장은 한 글자도 틀리지 않았다.
 
 ## 10. 사용 방법
 
 ### 설치
 
-Git, Python 3.9 이상과 PyYAML이 필요하다. 가상환경에 PyYAML이 없다면 `python3 -m pip install PyYAML`로 설치한다.
+**2.0 실험판**은 [빠른 시작](#빠른-시작)에서 설치한다. 기존 프로젝트에서는 [별도 사본에서 교체하고 복구하는 절차](REVIEW-PILOT.ko.md)를 먼저 읽는다. `init`이나 `setup`을 다시 실행해 덮어쓰지 않는다.
 
-처음에는 빈 Git 저장소나 프로젝트 사본에서 [빠른 시작](#빠른-시작)의 설치 명령을 실행한다. 소스 압축본을 받았다면 `dir`에 압축을 푼 소스 폴더의 절대 경로를 지정한 뒤 `init` 명령만 실행한다. 실행 파일 옆에 서식 폴더가 있어야 한다.
+**1.7.6 안정판**을 선택했다면 새 Git 프로젝트의 루트에서 아래 명령만 실행한다. 압축 파일을 받았다면 `dir`에 압축을 푼 경로를 지정하고 마지막 줄을 실행한다.
 
-설치하면 실행 파일, 이용 조건, 문서 서식과 GitHub Actions 검사 파일이 생긴다. 기존 `AGENTS.md`와 `CLAUDE.md`에는 읽을 문서에 대한 안내를 덧붙인다. 커밋하기 전에 변경분을 확인한다.
+```sh
+dir="$(mktemp -d)"
+git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "$dir"
+python3 "$dir/tabulex.py" init --lang ko
+```
 
-기존 설치본을 교체할 때는 `init`을 다시 실행하지 말고 [교체 방법](CHANGELOG.md#176)을 따른다.
+두 경우 모두 스크립트, 이용 조건, 문서 서식, GitHub Actions 검사 파일이 들어간다. `AGENTS.md`와 `CLAUDE.md`가 있으면 뒤에 읽기 지침이 붙는다. 커밋 전에 변경 내역을 확인한다.
 
 ### 새 저장소의 최초 설정
 

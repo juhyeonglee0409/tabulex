@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install PyYAML
-      - name: Check decision records
+      - name: Check shared documents only
         env:
           BEFORE: ${{ github.event.before }}
           MAIN: ${{ github.event.repository.default_branch }}
@@ -32,4 +32,4 @@ jobs:
             git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch -q origin "$BEFORE" || true
             set -- --base "$BEFORE" --exact
           fi
-          python scripts/tabulex.py check "$@"
+          python scripts/tabulex.py check --documents "$@"

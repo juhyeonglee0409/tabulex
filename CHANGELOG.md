@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0-alpha.1
+
+Experimental. The stable release is [1.7.6](#176).
+
+- Keep the document workflow and add an optional private ledger. One designated
+  Codex Desktop session interprets source messages. Source checks can establish
+  the text of a reply. The scope of consent remains a judgment.
+- Track who proposed, relayed and adopted each part of a decision. Carry a rule
+  forward without treating its continued use as proof of past approval.
+- Preview new installations with `setup --dry-run`. New projects require a
+  one-time phrase to appoint a session. Existing designations stay in place.
+- On a bound project with no local ledger, request `check --documents` explicitly.
+  The shared workflow uses this mode. Keep private logs and backups out of Git.
+- Try [the two-release exercise](demo/deploy.py). To test a 1.7 upgrade,
+  [replace the script, its notice and the workflow in a copy](REVIEW-PILOT.md).
+  Preserve all decision files and the project's own license.
+
 ## 1.7.6
 
 **Added**

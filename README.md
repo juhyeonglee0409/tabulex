@@ -1,4 +1,4 @@
-# Tabulex 1.7.6
+# Tabulex 2.0.0-alpha.1
 
 [한국어](README.ko.md) · [The Roman legion](#1-change-of-shift) · [How it works](#6-how-tabulex-works) · [What it checks](#8-what-the-checker-can-tell-you) · [Using Tabulex](#10-using-tabulex) · [License](#12-license)
 
@@ -10,26 +10,31 @@ Tabulex reads the decisions you keep in Git and **gives the next AI agent just t
 | `docs/decisions/CURRENT.md` | `build` collects the current rules, their scope and links to the decisions behind them. |
 | `docs/decisions/DL_*.md` | One file per decision records who made it, why and which earlier decisions it replaces. |
 
+| Optional private ledger | Keep proposals, relays, the scope of the user’s approval and the evidence for that judgment separate. |
+
+**Experimental.** A new installation starts with documents. If you opt in, one Codex Desktop session you designate judges what the user meant. Tabulex cannot yet check that interpretation independently. [Design](DESIGN.md) · [Try an upgrade in a copy](REVIEW-PILOT.md)
+
 ## Quick start
 
-You’ll need Git, Python 3.9 or later and PyYAML. `build` and `check` run locally. Neither needs a server or an AI model.
-
-For a fresh install, run these commands at the root of your Git project. If you already use Tabulex, follow the [upgrade instructions](CHANGELOG.md#176).
+You’ll need Git, Python 3.9 or later and PyYAML. In the unpacked folder, try a fictional conversation. The user said “this release.” The project heard “every release.” Nothing gets deployed.
 
 ```sh
-dir="$(mktemp -d)"
-git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "$dir"
-python3 "$dir/tabulex.py" init
+python3 demo/deploy.py
 ```
 
-Enter the project’s current state and the date you confirmed it in `docs/STATUS.md`. If you’ve settled on any rules, [record them](#a-sample-decision). Then build and check the instructions.
+Use the following in a fresh Git project you can discard. Until the tag is published, replace the first two lines with the absolute path to the unpacked folder assigned to `alpha_dir`. For the stable version, see [install 1.7.6](#set-it-up).
 
 ```sh
-python3 scripts/tabulex.py build
-python3 scripts/tabulex.py check
+alpha_dir="$(mktemp -d)"
+git clone --depth 1 --branch v2.0.0-alpha.1 https://github.com/juhyeonglee0409/tabulex "$alpha_dir"
+python3 "$alpha_dir/tabulex.py" --version
+python3 "$alpha_dir/tabulex.py" setup --dry-run
+python3 "$alpha_dir/tabulex.py" setup
+python3 scripts/tabulex.py check --documents
+python3 scripts/tabulex.py doctor
 ```
 
-**What gets checked** · `check` finds inconsistencies between files and invalid references. Add `--base` to compare against an earlier commit. You still have to check that the recorded rule means what the user meant.
+Expect `tabulex 2.0.0-alpha.1` and a `doctor` state of `documents`. To appoint a session on a fresh installation, send the confirmation phrase once. If a bound project loses access to its ledger, plain `check` stops. The explicit `--documents` check covers shared files only.
 
 [MIT License](LICENSE)
 
@@ -464,19 +469,38 @@ For now, the user designates a single trusted session to read the original conve
 
 The trusted session is a temporary stand-in for an independent checker. This avoids calling another model for every decision or asking the user the same questions over and over. If the trusted session itself gets the meaning wrong, there’s still no independent check on its judgment.
 
-Tabulex 2.0 is a separate experiment under development. It isn’t included in 1.7.6.
+### When did this release become every release?
+
+“For this release, deploy as soon as the tests pass.” The agent had proposed two rules. Both made it into the instructions. One covered 0.8.2. The other covered every release thereafter.
+
+In the [exercise](demo/deploy.py) at the top of the page, follow the second rule.
+
+| What the designated session did | Evidence of adoption | Current effect |
+| --- | --- | --- |
+| Attached the reply to both rules | Recorded in error | Active |
+| Corrected the scope of the reply | Unconfirmed | Active |
+| Put the rule for later releases on hold | Unconfirmed | Held |
+| Restored that rule | Unconfirmed | Active |
+
+The user spoke once. The rule for 0.8.2 stayed in force throughout. What changed was the reading of that reply and the instruction for later releases.
+
+Both readings pass the source checks. The quotation is impeccable.
 
 ## 10. Using Tabulex
 
 ### Set it up
 
-You’ll need Git, Python 3.9 or later and PyYAML. If your virtual environment lacks PyYAML, run `python3 -m pip install PyYAML`.
+For **the experimental 2.0 build**, use the [quick start](#quick-start). For an existing installation, follow the [upgrade and rollback procedure in a copy](REVIEW-PILOT.md). Keep your existing project intact. Running `init` or `setup` again won’t upgrade it.
 
-For a first run, try the [quick start](#quick-start) in an empty Git repository or a copy of your project. If you downloaded a source archive, set `dir` to the absolute path of the unpacked source directory and run just the `init` line. Keep the template directories alongside the script.
+For **stable 1.7.6**, run the commands below at the root of a fresh Git project. If you downloaded the stable archive, set `dir` to the unpacked folder and run the last line.
 
-The installer copies the script, license terms, document templates and a GitHub Actions workflow into your project. It appends reading instructions to any existing `AGENTS.md` and `CLAUDE.md` files. Review the changes before committing.
+```sh
+dir="$(mktemp -d)"
+git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "$dir"
+python3 "$dir/tabulex.py" init
+```
 
-For an existing installation, follow the [upgrade instructions](CHANGELOG.md#176). Don’t run `init` again.
+Both installers copy the script, terms, templates and a GitHub Actions workflow. They append reading instructions to existing `AGENTS.md` and `CLAUDE.md` files. Review the changes before committing.
 
 ### In every new repository
 
