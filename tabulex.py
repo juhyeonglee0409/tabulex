@@ -1,5 +1,28 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 juhyeonglee0409. MIT License: https://github.com/juhyeonglee0409/tabulex/blob/main/LICENSE
+# SPDX-License-Identifier: MIT
+# See scripts/TABULEX-LICENSE.txt.
+#
+# MIT License
+#
+# Copyright (c) 2026 juhyeonglee0409
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
 """Tabulex: check decision records and generate docs/decisions/CURRENT.md.
 
   python3 tabulex.py init --lang en      set up a repository; needs the template folders next to this file
@@ -31,7 +54,7 @@ try:
 except ImportError:
     sys.exit("tabulex: PyYAML is missing. Install it: python3 -m pip install PyYAML")
 
-VERSION = "1.7.5"
+VERSION = "1.7.6"
 HOME = "https://github.com/juhyeonglee0409/tabulex"
 FOLDER = "docs/decisions"
 INACTIVE = "docs/decisions/inactive"  # proposals and decisions that lost their force

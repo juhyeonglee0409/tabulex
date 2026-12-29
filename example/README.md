@@ -13,3 +13,27 @@ python3 tabulex.py check --root example
 ```
 
 It warns that the owner last confirmed the state of the project long ago, because the dates here stay as they are. In a real project, that is the moment to ask.
+
+## Checking the impact of a change
+
+Run this command at the root of the Tabulex source tree.
+
+```sh
+python3 tabulex.py impact DL_ALBUM_SCHEDULE_20260410_003 --root example
+```
+
+An installed project with the same records prints the following result.
+
+```text
+$ python3 scripts/tabulex.py impact DL_ALBUM_SCHEDULE_20260410_003
+When albums are published (DL_ALBUM_SCHEDULE_20260410_003)
+  When photos are due (DL_PHOTO_DEADLINE_20260412_005)
+    How photos are chosen (DL_PHOTO_CHOICE_20260412_006)
+NOTE   to review if it changes: 1 that rest on it directly, 1 through another
+NOTE   also cited in: README.md, docs/publishing.md
+impact: 0 blocked, 0 warnings
+```
+
+The deadline depends on the schedule, and the choice of photos depends
+on the deadline. Read both before changing the schedule. The command
+follows recorded links. The owner decides which dates to move.

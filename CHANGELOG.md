@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.7.6
+
+**Added**
+
+- The [Korean README](README.ko.md) accompanies a rewritten English guide.
+- [A reproducible comparison](demo/scope.py) shows why a first reading of
+  “this release” as “every release” passes the same check that blocks an
+  in-place rewrite of the recorded scope. Review the first reading yourself.
+- The installer includes the [MIT license](LICENSE) beside the script.
+
+**Existing 1.7.5 projects**
+
+1. Back up the project.
+2. Save the old script and record the current Git commit. In a
+   disposable copy, replace `scripts/tabulex.py` with the 1.7.6 script and
+   copy `template/scripts/TABULEX-LICENSE.txt` to `scripts/`. Preserve any
+   existing local edits or conflicting notice separately. Keep the project’s
+   own license, records, templates and check workflow. Do not rerun `init`.
+3. Run `python3 scripts/tabulex.py --version` and
+   `python3 scripts/tabulex.py check --base HEAD --exact` before committing.
+   Inspect the diff. Only the script and notice should have changed.
+   To undo this change, restore those two paths to their previous state.
+
 ## 1.7.5
 
 The rules and the checks are the same.
@@ -285,3 +308,7 @@ An outside review found ways around the checker. Each one below was reproduced f
 ## 1.0
 
 First version.
+
+---
+
+Isaac reconstructed this history from the original commits with AI assistance.

@@ -1308,7 +1308,7 @@ class ThisRepository(unittest.TestCase):
             self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
 
     def test_impact_as_the_readme_shows(self):
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        text = (ROOT / "example" / "README.md").read_text(encoding="utf-8")
         key, shown = re.search(r"^\$ python3 scripts/tabulex\.py impact (\S+)\n(.*?)```", text, re.M | re.S).groups()
         result = self.run_tool("impact", key, "--root", str(ROOT / "example"))
         self.assertEqual((result.returncode, result.stdout), (0, shown))
@@ -1396,7 +1396,16 @@ class ThisRepository(unittest.TestCase):
         root = self.new_repository()
         (root / "sub").mkdir()
         self.assertIn("top folder", self.run_tool("init", "--root", str(root / "sub")).stderr)
-        self.assertIn("copy of Tabulex itself", self.run_tool("init", "--root", str(ROOT)).stderr)
+        # A source archive has no .git. Always exercise the self-install guard in a real Git root.
+        source = self.new_repository()
+        shutil.copy2(ROOT / "tabulex.py", source)
+        shutil.copytree(ROOT / "template", source / "template")
+        before = self.files(source)
+        attempt = subprocess.run([sys.executable, str(source / "tabulex.py"), "init", "--root", str(source)],
+                                 text=True, capture_output=True)
+        self.assertEqual(attempt.returncode, 1)
+        self.assertIn("copy of Tabulex itself", attempt.stderr)
+        self.assertEqual(self.files(source), before)
         with tempfile.TemporaryDirectory() as temp:
             self.assertIn("not a Git repository", self.run_tool("init", "--root", temp).stderr)
             alone = Path(temp) / "tabulex.py"
@@ -1418,7 +1427,7 @@ class ThisRepository(unittest.TestCase):
         self.assertEqual((ROOT / "example/CLAUDE.md").read_bytes(), (ROOT / "template/CLAUDE.md").read_bytes())
 
     def test_samples_in_the_documents_are_valid(self):
-        for name in ("README.md", "template/docs/decisions/README.md", "template-ko/docs/decisions/README.md"):
+        for name in ("README.md", "README.ko.md", "template/docs/decisions/README.md", "template-ko/docs/decisions/README.md"):
             with self.subTest(name):
                 text = (ROOT / name).read_text(encoding="utf-8")
                 meta, body = tool.parse(re.search(r"```markdown\n(---\n.*?)```", text, re.S)[1])
@@ -1459,13 +1468,13 @@ class ThisRepository(unittest.TestCase):
                     self.assertEqual(self.run_tool(command, key, "--root", str(root)).stdout.lstrip("\n"), output)
 
     def test_both_languages_have_the_same_shape(self):
-        for pair in (("RULES.md", "RULES.ko.md"), ("template-extended/EXTENDED.md", "template-extended/EXTENDED.ko.md"), *((f"template/{x}", f"template-ko/{x}") for x in ("AGENTS.md", "docs/STATUS.md", "docs/decisions/README.md"))):
+        for pair in (("README.md", "README.ko.md"), ("RULES.md", "RULES.ko.md"), ("template-extended/EXTENDED.md", "template-extended/EXTENDED.ko.md"), *((f"template/{x}", f"template-ko/{x}") for x in ("AGENTS.md", "docs/STATUS.md", "docs/decisions/README.md"))):
             with self.subTest(pair):
                 shape = [re.findall(r"^ *(#+|\d+\.|\||-|```)(?= |\w|$)", (ROOT / x).read_text(encoding="utf-8"), re.M) for x in pair]
                 self.assertEqual(*shape)
 
     def test_the_state_samples_are_understood(self):
-        for name in ("RULES.md", "RULES.ko.md", "README.md", "template/docs/STATUS.md", "template-ko/docs/STATUS.md"):
+        for name in ("RULES.md", "RULES.ko.md", "README.md", "README.ko.md", "template/docs/STATUS.md", "template-ko/docs/STATUS.md"):
             text = (ROOT / name).read_text(encoding="utf-8")
             samples = re.findall(r"^ *((?:State|상태): .*)$", text, re.M)
             self.assertTrue(samples, name)
