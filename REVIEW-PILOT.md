@@ -1,24 +1,30 @@
-# Tabulex 2.0.0-alpha.1 · Pilot guide
+# Tabulex 2.0.0 · Review and upgrade guide
 
 [한국어](REVIEW-PILOT.ko.md) · [Start here](README.md) · [Design](DESIGN.md)
 
-Use this alpha in a disposable checkout. It keeps the 1.7.6 document format. Keep the existing project and a complete local backup when trying an upgrade.
+Tabulex 2.0 keeps the 1.7.6 document format. New installations start in document mode. Keep the original project and a full backup. Rehearse the upgrade in a copy first.
 
 - **First look** — run `python3 demo/deploy.py` from the unpacked folder.
 - **New project** — go to [start in a disposable project](#o05--start-in-a-disposable-git-project).
 - **Existing 1.7 project** — use the upgrade section below. For an existing 2.0 ledger see [restoration](#o04--restore-a-private-ledger).
 - **Teammate's clone** — see [what each check establishes](#what-each-check-establishes).
 
+## Upgrading from 2.0.0-alpha.1
+
+Leave `init` and `setup` for new installations. Check the existing project and back up the private ledger and original conversations as well. Review any customized files before replacing them. With work paused at the original project path, copy `tabulex.py` and `template/scripts/TABULEX-LICENSE.txt` together to `scripts/tabulex.py` and `scripts/TABULEX-LICENSE.txt`. Preserve the project’s own `LICENSE`, configuration, decisions, ledger and transcripts. The bundled alpha workflow still works.
+
+Check for `2.0.0` with `python3 scripts/tabulex.py --version`, then run `doctor` and `check`. On a bound project also run `check --authority`. Keep the existing appointment. Before changing paths, see [ledger recovery](#o04--restore-a-private-ledger). If nothing else has changed, restore both previous files together to roll back.
+
 ## Tested environments
 
-The preceding 2.0 pilot passed the same 385 tests on each of these 12 ARM64 configurations with PyYAML 6.0.3. The table distinguishes the earlier results from the tests of the new release candidate.
+The ARM64 release matrix runs the same 396 tests with PyYAML 6.0.3 on each configuration below.
 
 | System | Git | CPython versions tested |
 | --- | --- | --- |
 | macOS 26.5.2 on Apple Silicon | 2.39.3 | 3.9.6, 3.10.20, 3.11.15, 3.12.10, 3.13.14, 3.14.6 |
 | Linux ARM64 in a local VM with Ubuntu 24.04.3 user space and a Debian 6.12.117 kernel | 2.43.0 | 3.9.25, 3.10.20, 3.11.15, 3.12.13, 3.13.14, 3.14.6 |
 
-**Retested for 2.0.0-alpha.1** on macOS ARM64 with CPython 3.9.6, 3.12.10 and 3.14.6. The other nine entries, including Linux, apply to the earlier pilot only. All combinations outside the table are unverified. Tests use synthetic session logs. Hosted CI and live account integration were outside this run.
+Two [GitHub Actions jobs](https://github.com/juhyeonglee0409/tabulex/actions/workflows/ci.yml) also run on Ubuntu with Python 3.9 and 3.13. See each run for exact versions. Other combinations are unverified. The suite uses synthetic transcripts. It does not establish live account integration or the accuracy of a session’s interpretation.
 
 ## O06 · Upgrade an existing 1.7 project in a copy
 
@@ -44,7 +50,7 @@ Expect `documents` before appointment. An upgrade never appoints a session or ap
 
 ## O05 · Start in a disposable Git project
 
-Use a separate, unpacked review copy, an existing Git checkout and Python with PyYAML from the [tested environments](#tested-environments). Setup works locally, adds the document templates, agent instructions, a workflow and a project copy of the script. It neither grants authority nor changes the Git index. Do not upload a test checkout.
+Use the unpacked release, an existing Git checkout and Python with PyYAML from the [tested environments](#tested-environments). Setup works locally, adds the document templates, agent instructions, a workflow and a project copy of the script. It neither grants authority nor changes the Git index. Do not upload a test checkout.
 
 New installations require **one exact phrase for the first appointment**. For document checks alone, skip appointment. Set `PROJECT` to the absolute path of your disposable project. From the tool directory, preview the changes before installing.
 
@@ -108,7 +114,7 @@ The comparison file detects a stale set. Someone who edits the records, pages an
 
 ## O04 · Restore a private ledger
 
-Use the same pilot build on both sides of this local rehearsal. Stop edits and finish any interrupted projection in the original checkout. Save the project files and original transcripts separately. Keep configured empty directories. A backup contains sensitive **plaintext** including private records, evidence references, pending drafts and local paths. It contains neither a checkout nor complete transcripts. Store it in a private location outside Git, with file mode `0600`.
+Use the same version on both sides of this local rehearsal. Stop edits and finish any interrupted projection in the original checkout. Save the project files and original transcripts separately. Keep configured empty directories. A backup contains sensitive **plaintext** including private records, evidence references, pending drafts and local paths. It contains neither a checkout nor complete transcripts. Store it in a private location outside Git, with file mode `0600`.
 
 Run from the unpacked tool directory. Set `OLD` to the bound checkout, `NEW` to a matching checkout without a ledger and `BACKUP` to an unused filename. Use absolute paths. Run the first command separately. Save its `sha256` apart from the backup, then set `DIGEST` to that value.
 
@@ -148,11 +154,11 @@ To run the original review subset, use `python3 -B -m unittest discover -s tests
 
 The designated Codex thread is the sole interpreter. Its recorded decisions and self-decisions need no countersignature, score, reason, quote, witness or second model. Authority to interpret a ruling and the person it credits are recorded separately. A missing quote stays missing.
 
-The transport in this pilot is the first line of an actual completed Codex Desktop `response_item` of type `custom_tool_call`, name `exec`. The line consists of `// TABULEX ` followed by a single JSON object. No prose, shell output, copied chat summary or command-line field is interpreted as an approval. The native call itself is the machine-readable ruling. Free-form conversation alone is not parsed. Recording the intended action is the designated session's job.
+The transport in 2.0 is the first line of an actual completed Codex Desktop `response_item` of type `custom_tool_call`, name `exec`. The line consists of `// TABULEX ` followed by a single JSON object. No prose, shell output, copied chat summary or command-line field is interpreted as an approval. The native call itself is the machine-readable ruling. Free-form conversation alone is not parsed. Recording the intended action is the designated session's job.
 
 ## Local workflow
 
-Pass `--root` to point at the isolated copy. Resolve the full path first. Check it with the pilot script before binding. The script and a copy in a project's scripts directory must be the same build.
+Pass `--root` to point at the isolated copy. Resolve the full path first. Check it with the release script before binding. The script and a copy in a project's scripts directory must be the same build.
 
 1. For manual binding on an installation without the phrase requirement, the designated thread receives a user message appointing it. Its first-line bind action includes `op`, `event`, `project`, `grant` (the user message ID) and `root` (the full checkout path). Run `bind --event EVENT --project KEY --grant MESSAGE --session ROLLOUT` in that thread. The ID from the header and filename must match the initial process thread. A project key and event name use 8–80 letters, digits, underscores or hyphens.
 2. A worker runs `capture` with a JSON array on stdin. Each object has one independent `id`, `area`, `title`, `scope`, `rule`, and optional `source` reference. The ID uses the existing DL convention. References are worker-supplied hints, not authenticated quotes.
@@ -165,7 +171,7 @@ Pass `--root` to point at the isolated copy. Resolve the full path first. Check 
 
 A bound project has a trust-project marker in its decision configuration. A private book is stored outside the checkout under the parent's .tabulex-private directory indexed by the canonical checkout path. It contains local session references, snapshots, actions and digests. Keep it private and retain the paths. A standalone copy of a bound checkout is not a working copy of its review history.
 
-The baseline decision files and config are pinned in this pilot. New governed items have one rule per file. The original files remain unchanged. A direct unreviewed file edit blocks rebuilding. A change to a pending candidate uses a new revision. Once projected, use a new ID for a new item. Same-topic corrections of accepted pilot items preserve the older file in inactive. The pilot keeps all existing legacy entries pinned. M05 transitions apply to entries decided through the review workflow.
+The baseline decision files and config are pinned in 2.0. New governed items have one rule per file. The original files remain unchanged. A direct unreviewed file edit blocks rebuilding. A change to a pending candidate uses a new revision. Once projected, use a new ID for a new item. Same-topic corrections of accepted pilot items preserve the older file in inactive. The pilot keeps all existing legacy entries pinned. M05 transitions apply to entries decided through the review workflow.
 
 The source association presumes honest local files, process identity and initial designation. This build cannot authenticate a machine owner or defeat someone able to alter the code, log and state together. The human designation reference is checked for source, order and role, not its meaning. An explicit stored verdict can be wrong. If the old log is lost, routine verification of projected records can continue but original call replay and normal handover require the log. Automatic interpretation of spoken instructions, reconstruction of lost originals and rollout to production remain outside this pilot.
 
@@ -270,7 +276,7 @@ Run `tests/test_private_view.py` with unittest discovery. For restoration, prese
 
 ## Historical evidence for inherited rules
 
-In the private pilot, pass a JSON object keyed by inherited rule ID and ordinal to `basis-plan`. Each value has the original rule's `sha256`, a private row digest `audit_sha256` and one `finding`. A designated session can link the plan in a separate native `decide` receipt using `basis`. The receipt cannot contain a vote or a state change. Keep the audited rows privately. Their digests bind the review to the files, and the reviewer checks the actual evidence and meaning.
+For a private review, pass a JSON object keyed by inherited rule ID and ordinal to `basis-plan`. Each value has the original rule's `sha256`, a private row digest `audit_sha256` and one `finding`. A designated session can link the plan in a separate native `decide` receipt using `basis`. The receipt cannot contain a vote or a state change. Keep the audited rows privately. Their digests bind the review to the files, and the reviewer checks the actual evidence and meaning.
 
 The guide and handoff display the historical evidence separately from current authority and state. `matched` covers the reviewed content, `scoped` the named work or bundle, and `partial` leaves the rest unconfirmed. `documented`, `relayed` and `unconfirmed` all leave adoption unconfirmed. Read part references for finer distinctions. Only an explicit hold suspends an active rule. No finding grants new rights, revives a rule or rewrites its source.
 

@@ -30,9 +30,9 @@ class Distribution(unittest.TestCase):
         for suffix, option in (("", ""), (".ko", " --lang ko")):
             text = (ROOT / ("README" + suffix + ".md")).read_text(encoding="utf-8")
             self.assertEqual(re.findall(r"^git clone .*", text, re.M), [
-                f'git clone --depth 1 --branch v{version} https://github.com/juhyeonglee0409/tabulex "$alpha_dir"',
+                f'git clone --depth 1 --branch v{version} https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"',
                 'git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "$dir"'])
-            self.assertIn('python3 "$alpha_dir/tabulex.py" setup' + option + "\n", text)
+            self.assertIn('python3 "$tabulex_dir/tabulex.py" setup' + option + "\n", text)
             self.assertIn('python3 "$dir/tabulex.py" init' + option + "\n", text)
 
     def test_project_license_preserved_in_all_four_install_modes(self):

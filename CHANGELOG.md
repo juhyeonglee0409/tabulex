@@ -1,8 +1,21 @@
 # Changelog
 
+## 2.0.0
+
+First stable release of 2.0. The executable differs from 2.0.0-alpha.1
+only in its version and notice. Decision files, private ledgers and prior
+appointments keep their formats. Review remains optional.
+
+- The [quick start](README.md#quick-start) now installs 2.0.0.
+- From 1.7.6, keep your records and [upgrade in a copy](REVIEW-PILOT.md).
+  Update the script, its license notice and the document check workflow together.
+- From 2.0.0-alpha.1, replace the script and its notice together after backing
+  up. Keep the existing configuration, ledger and transcripts. No new appointment
+  is needed. The designated session still interprets the scope of approval.
+
 ## 2.0.0-alpha.1
 
-Experimental. The stable release is [1.7.6](#176).
+First public preview of the 2.0 workflow.
 
 - Keep the document workflow and add an optional private ledger. One designated
   Codex Desktop session interprets source messages. Source checks can establish

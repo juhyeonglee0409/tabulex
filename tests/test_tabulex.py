@@ -1415,25 +1415,26 @@ class ThisRepository(unittest.TestCase):
         self.assertEqual(self.files(root), {})
 
     def test_the_install_command_names_this_version(self):
-        self.assertEqual(tool.VERSION, "2.0.0-alpha.1")
+        self.assertEqual(tool.VERSION, "2.0.0")
         executable = subprocess.run([sys.executable, str(ROOT / "tabulex.py"), "--version"],
                                     check=True, capture_output=True, text=True)
         self.assertEqual(executable.stdout.strip(), f"tabulex {tool.VERSION}")
         self.assertFalse(executable.stderr)
-        expected = [(f"v{tool.VERSION}", tool.HOME, "$alpha_dir"), ("v1.7.6", tool.HOME, "$dir")]
+        expected = [(f"v{tool.VERSION}", tool.HOME, "$tabulex_dir"), ("v1.7.6", tool.HOME, "$dir")]
         for lang in ("", ".ko"):
             text = (ROOT / ("README" + lang + ".md")).read_text(encoding="utf-8")
             commands = re.findall(r'^git clone --depth 1 --branch (\S+) (\S+) "([^"]+)"$', text, re.M)
             self.assertEqual(commands, expected)
             self.assertEqual(text.count("git clone"), len(expected))
             self.assertIn(f"tabulex {tool.VERSION}", text)
-            self.assertIn('python3 "$alpha_dir/tabulex.py" --version', text)
+            self.assertIn('python3 "$tabulex_dir/tabulex.py" --version', text)
             self.assertIn('python3 "$dir/tabulex.py" init', text)
             guide = (ROOT / ("REVIEW-PILOT" + lang + ".md")).read_text(encoding="utf-8")
             self.assertIn(tool.VERSION, guide.splitlines()[0])
             self.assertIn("initial-appointment: phrase", guide)
         history = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertTrue(history.startswith(f"# Changelog\n\n## {tool.VERSION}\n"))
+        self.assertEqual(history.count("\n## 2.0.0-alpha.1\n"), 1)
         self.assertEqual(history.count("\n## 1.7.6\n"), 1)
         self.assertEqual(history.count("\n## 1.7.5\n"), 1)
 

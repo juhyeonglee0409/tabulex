@@ -1,6 +1,6 @@
 # What gives a rule its force?
 
-[한국어](DESIGN.ko.md) · [Tabulex](README.md) · [1.7 recording rules](RULES.md) · [2.0 pilot guide](REVIEW-PILOT.md)
+[한국어](DESIGN.ko.md) · [Tabulex](README.md) · [1.7 recording rules](RULES.md) · [2.0 review guide](REVIEW-PILOT.md)
 
 **A suggestion repeated a hundred times still has one source.**
 
@@ -28,7 +28,7 @@ In the [exercise](demo/deploy.py), this release and later releases occupy separa
 
 ## Trust one interpreter and keep the evidence
 
-The 2.0 pilot gives one owner-designated session at a time the authority to interpret a project. Workers can submit proposals. The designated session can record a judgment of its own or attest to an owner decision. The tool accepts that judgment without a second model or a vote. This keeps the number of approvals small and makes the cost of a mistaken interpretation visible.
+Tabulex 2.0 gives one owner-designated session at a time the authority to interpret a project. Workers can submit proposals. The designated session can record a judgment of its own or attest to an owner decision. The tool accepts that judgment without a second model or a vote. This keeps the number of approvals small and makes the cost of a mistaken interpretation visible.
 
 Correcting the evidence changes what we can say about the owner’s approval. Holding the rule for later releases takes it off the current page. Restoring it brings it back with the same gap in its history. The original decision remains available throughout.
 
@@ -49,6 +49,6 @@ The same limit applies at first appointment. A free-form appointment depends on 
 
 A teammate can inspect shared Markdown and check a clone without taking ownership of the project. Keep the private ledger, its plaintext backups and original conversations separate. General handoffs omit private part names and raw conversations. Public rule text and project identifiers can still identify a project. Review them before sharing.
 
-The pilot relies on the integrity of the local machine. A missing ledger calls for recovery. An absent source leaves a gap. A person or process able to rewrite the originals and all local evidence can defeat these comparisons. The [recovery guide](REVIEW-PILOT.md) describes what survives a move.
+Tabulex relies on the integrity of the local machine. A missing ledger calls for recovery. An absent source leaves a gap. A person or process able to rewrite the originals and all local evidence can defeat these comparisons. The [recovery guide](REVIEW-PILOT.md) describes what survives a move.
 
 The aim is simple. When the next agent asks “Why every release?”, it should find what we know, what remains open and who last made the call.

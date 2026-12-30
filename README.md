@@ -1,4 +1,4 @@
-# Tabulex 2.0.0-alpha.1
+# Tabulex 2.0.0
 
 [한국어](README.ko.md) · [The Roman legion](#1-change-of-shift) · [How it works](#6-how-tabulex-works) · [What it checks](#8-what-the-checker-can-tell-you) · [Using Tabulex](#10-using-tabulex) · [License](#12-license)
 
@@ -9,10 +9,9 @@ Tabulex reads the decisions you keep in Git and **gives the next AI agent just t
 | `docs/STATUS.md` | Whoever did the work, human or AI, records where they stopped and what remains. |
 | `docs/decisions/CURRENT.md` | `build` collects the current rules, their scope and links to the decisions behind them. |
 | `docs/decisions/DL_*.md` | One file per decision records who made it, why and which earlier decisions it replaces. |
-
 | Optional private ledger | Keep proposals, relays, the scope of the user’s approval and the evidence for that judgment separate. |
 
-**Experimental.** A new installation starts with documents. If you opt in, one Codex Desktop session you designate judges what the user meant. Tabulex cannot yet check that interpretation independently. [Design](DESIGN.md) · [Try an upgrade in a copy](REVIEW-PILOT.md)
+**Stable release.** A new installation starts with documents. If you opt in, one Codex Desktop session you designate judges what the user meant. Tabulex cannot yet check that interpretation independently. [Design](DESIGN.md) · [Try an upgrade in a copy](REVIEW-PILOT.md)
 
 ## Quick start
 
@@ -22,19 +21,19 @@ You’ll need Git, Python 3.9 or later and PyYAML. In the unpacked folder, try a
 python3 demo/deploy.py
 ```
 
-Use the following in a fresh Git project you can discard. Until the tag is published, replace the first two lines with the absolute path to the unpacked folder assigned to `alpha_dir`. For the stable version, see [install 1.7.6](#set-it-up).
+Run these commands at the root of a fresh Git project. If you already use Tabulex, read the [upgrade and recovery guide](REVIEW-PILOT.md) first. If you downloaded the ZIP, set `tabulex_dir` to the absolute path of the unpacked folder and skip the first two lines.
 
 ```sh
-alpha_dir="$(mktemp -d)"
-git clone --depth 1 --branch v2.0.0-alpha.1 https://github.com/juhyeonglee0409/tabulex "$alpha_dir"
-python3 "$alpha_dir/tabulex.py" --version
-python3 "$alpha_dir/tabulex.py" setup --dry-run
-python3 "$alpha_dir/tabulex.py" setup
+tabulex_dir="$(mktemp -d)"
+git clone --depth 1 --branch v2.0.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
+python3 "$tabulex_dir/tabulex.py" --version
+python3 "$tabulex_dir/tabulex.py" setup --dry-run
+python3 "$tabulex_dir/tabulex.py" setup
 python3 scripts/tabulex.py check --documents
 python3 scripts/tabulex.py doctor
 ```
 
-Expect `tabulex 2.0.0-alpha.1` and a `doctor` state of `documents`. To appoint a session on a fresh installation, send the confirmation phrase once. If a bound project loses access to its ledger, plain `check` stops. The explicit `--documents` check covers shared files only.
+Expect `tabulex 2.0.0` and a `doctor` state of `documents`. To appoint a session on a fresh installation, send the confirmation phrase once. If a bound project loses access to its ledger, plain `check` stops. The explicit `--documents` check covers shared files only.
 
 [MIT License](LICENSE)
 
@@ -490,9 +489,9 @@ Both readings pass the source checks. The quotation is impeccable.
 
 ### Set it up
 
-For **the experimental 2.0 build**, use the [quick start](#quick-start). For an existing installation, follow the [upgrade and rollback procedure in a copy](REVIEW-PILOT.md). Keep your existing project intact. Running `init` or `setup` again won’t upgrade it.
+For **2.0.0**, use the [quick start](#quick-start). For an existing installation, follow the [upgrade and rollback procedure in a copy](REVIEW-PILOT.md). Keep your existing project intact. Running `init` or `setup` again won’t upgrade it.
 
-For **stable 1.7.6**, run the commands below at the root of a fresh Git project. If you downloaded the stable archive, set `dir` to the unpacked folder and run the last line.
+If you need **the earlier 1.7.6 release**, run the commands below at the root of a fresh Git project. If you downloaded the 1.7.6 archive, set `dir` to the unpacked folder and run the last line.
 
 ```sh
 dir="$(mktemp -d)"

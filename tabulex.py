@@ -67,7 +67,7 @@ try:
 except ImportError:
     sys.exit("tabulex: PyYAML is missing. Install it: python3 -m pip install PyYAML")
 
-VERSION = "2.0.0-alpha.1"
+VERSION = "2.0.0"
 HOME = "https://github.com/juhyeonglee0409/tabulex"
 FOLDER = "docs/decisions"
 INACTIVE = "docs/decisions/inactive"  # proposals and decisions that lost their force

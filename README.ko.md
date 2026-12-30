@@ -1,4 +1,4 @@
-# Tabulex 2.0.0-alpha.1
+# Tabulex 2.0.0
 
 [English](README.md) · [로마군 이야기](#1-근무-교대) · [구조](#6-타뷸렉스의-구조) · [검사 범위](#8-검사-범위와-한계) · [사용 방법](#10-사용-방법) · [이용 조건](#12-이용-조건)
 
@@ -9,10 +9,9 @@
 | `docs/STATUS.md` | 작업한 사람이나 AI가 중단한 지점과 남은 일을 적는다. |
 | `docs/decisions/CURRENT.md` | `build`가 유효한 규칙과 적용 범위, 근거 링크를 모아 만든다. |
 | `docs/decisions/DL_*.md` | 결정 하나당 파일 하나에 결정권자, 이유, 대체 관계를 남긴다. |
-
 | 선택 기능인 비공개 원장 | 누가 제안하고 전달했는지, 사용자가 어느 부분까지 채택했는지와 그 판단의 근거를 따로 남긴다. |
 
-**실험판** · 설치만 하면 문서 관리부터 시작한다. 원대화의 뜻은 사용자가 지정한 Codex Desktop 신뢰세션 하나가 판단한다. 타뷸렉스가 독립적으로 그 뜻을 검증하는 기능은 아직 없다. [설계 철학](DESIGN.ko.md) · [기존 프로젝트에서 시험하기](REVIEW-PILOT.ko.md)
+**2.0 정식판** · 처음 설치하면 문서 관리만 켜진다. 원대화의 뜻은 사용자가 지정한 Codex Desktop 신뢰세션 하나가 판단한다. 타뷸렉스가 독립적으로 그 뜻을 검증하는 기능은 아직 없다. [설계 철학](DESIGN.ko.md) · [기존 프로젝트에서 시험하기](REVIEW-PILOT.ko.md)
 
 ## 빠른 시작
 
@@ -22,19 +21,19 @@ Git, Python 3.9 이상과 PyYAML이 필요하다. 압축을 푼 폴더에서 가
 python3 demo/deploy.py --lang ko
 ```
 
-새 Git 프로젝트 사본에서만 아래 절차를 사용한다. 태그가 공개되기 전에는 처음 두 줄 대신 `alpha_dir`을 압축을 푼 폴더의 절대 경로로 지정한다. 안정판은 [1.7.6 설치](#설치)를 참고한다.
+아래 명령은 새 Git 프로젝트의 루트에서 실행한다. 이미 타뷸렉스를 쓰고 있다면 [교체 및 복구 안내](REVIEW-PILOT.ko.md)를 먼저 읽는다. ZIP을 받았다면 처음 두 줄 대신 `tabulex_dir`에 압축을 푼 폴더의 절대 경로를 지정한다.
 
 ```sh
-alpha_dir="$(mktemp -d)"
-git clone --depth 1 --branch v2.0.0-alpha.1 https://github.com/juhyeonglee0409/tabulex "$alpha_dir"
-python3 "$alpha_dir/tabulex.py" --version
-python3 "$alpha_dir/tabulex.py" setup --lang ko --dry-run
-python3 "$alpha_dir/tabulex.py" setup --lang ko
+tabulex_dir="$(mktemp -d)"
+git clone --depth 1 --branch v2.0.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
+python3 "$tabulex_dir/tabulex.py" --version
+python3 "$tabulex_dir/tabulex.py" setup --lang ko --dry-run
+python3 "$tabulex_dir/tabulex.py" setup --lang ko
 python3 scripts/tabulex.py check --documents
 python3 scripts/tabulex.py doctor
 ```
 
-버전이 `tabulex 2.0.0-alpha.1`이고 `doctor`의 상태가 `documents`인지 확인한다. 새 설치에서 신뢰세션을 쓰려면 최초 지정 문구를 사용자가 한 번 보낸다. 지정된 프로젝트에서 원장이 보이지 않으면 일반 `check`는 중단된다. `--documents`는 공유 문서만 검사한다.
+버전이 `tabulex 2.0.0`이고 `doctor`의 상태가 `documents`인지 확인한다. 새 설치에서 신뢰세션을 쓰려면 최초 지정 문구를 사용자가 한 번 보낸다. 지정된 프로젝트에서 원장이 보이지 않으면 일반 `check`는 중단된다. `--documents`는 공유 문서만 검사한다.
 
 [MIT 라이선스](LICENSE)
 
@@ -461,12 +460,12 @@ python3 demo/scope.py --lang ko
 
 | 항목 | 상태 |
 | --- | --- |
-| 결정과 원대화의 연결 | 실험판 구현 |
-| 제안자·전달자·채택자의 구분 | 실험판 구현 |
-| 여러 턴 이전의 제안과 일괄 승인 연결 | 실험판 구현 |
-| 부분 채택과 부분 보류 | 실험판 구현 |
-| 기존 결정의 승계와 승인 근거 구분 | 실험판 구현 |
-| 결정의 대체·복구·세션 인계 | 실험판 구현 |
+| 결정과 원대화의 연결 | 2.0에서 지원 |
+| 제안자·전달자·채택자의 구분 | 2.0에서 지원 |
+| 여러 턴 이전의 제안과 일괄 승인 연결 | 2.0에서 지원 |
+| 부분 채택과 부분 보류 | 2.0에서 지원 |
+| 기존 결정의 승계와 승인 근거 구분 | 2.0에서 지원 |
+| 결정의 대체·복구·세션 인계 | 2.0에서 지원 |
 | 원문과 결정문의 의미 일치 여부를 독립적으로 판단하는 검사기 | 연구 중 |
 
 현재는 사용자가 지정한 하나의 신뢰세션이 원대화를 읽고 의미를 판단한다. 도구는 그 판단과 근거, 변경 이력을 보존한다.
@@ -494,9 +493,9 @@ python3 demo/scope.py --lang ko
 
 ### 설치
 
-**2.0 실험판**은 [빠른 시작](#빠른-시작)에서 설치한다. 기존 프로젝트에서는 [별도 사본에서 교체하고 복구하는 절차](REVIEW-PILOT.ko.md)를 먼저 읽는다. `init`이나 `setup`을 다시 실행해 덮어쓰지 않는다.
+**2.0 정식판**은 [빠른 시작](#빠른-시작)에서 설치한다. 기존 프로젝트에서는 [별도 사본에서 교체하고 복구하는 절차](REVIEW-PILOT.ko.md)를 먼저 읽는다. `init`이나 `setup`을 다시 실행해 덮어쓰지 않는다.
 
-**1.7.6 안정판**을 선택했다면 새 Git 프로젝트의 루트에서 아래 명령만 실행한다. 압축 파일을 받았다면 `dir`에 압축을 푼 경로를 지정하고 마지막 줄을 실행한다.
+**이전 버전 1.7.6**이 필요하다면 새 Git 프로젝트의 루트에서 아래 명령만 실행한다. 압축 파일을 받았다면 `dir`에 압축을 푼 경로를 지정하고 마지막 줄을 실행한다.
 
 ```sh
 dir="$(mktemp -d)"
