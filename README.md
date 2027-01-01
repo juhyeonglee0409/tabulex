@@ -1,10 +1,41 @@
 # Tabulex 2.1.0
 
-[한국어](README.ko.md) · [The Roman legion](#1-change-of-shift) · [How it works](#6-how-tabulex-works) · [What it checks](#8-what-the-checker-can-tell-you) · [Using Tabulex](#10-using-tabulex) · [License](#12-license)
+[한국어](README.ko.md) · [Quick start](#quick-start) · [The Roman legion](#1-change-of-shift) · [How it works](#6-how-tabulex-works) · [What it checks](#8-what-the-checker-can-tell-you) · [Using Tabulex](#10-using-tabulex) · [License](#12-license)
 
 A developer changes a limit from 5 to 50 and forgets to update the decision. Who notices? **Tabulex 2.1 keeps a local history of the changes it observes, even when the person or agent doing the work writes no report.**
 
 Tabulex reads the decisions you keep in Git and **gives the next AI agent just the rules still in force**. A new session starts with the work left to do and the rules that apply. When a rule changes, `impact` shows which other decisions to revisit.
+
+## Quick start
+
+Install **[tabulex-ai](https://pypi.org/project/tabulex-ai/2.1.0/)** from PyPI. Run it as **`tabulex`**. The package named `tabulex` on PyPI is a PDF table extractor.
+
+You’ll need Git and Python 3.9 or later. On macOS or Linux, activate a [virtual environment](#set-it-up) you plan to keep. pip installs PyYAML for you.
+
+```sh
+python -m pip install tabulex-ai==2.1.0
+tabulex --version
+```
+
+Expect `tabulex 2.1.0`. Installing the command leaves your project untouched.
+
+**Set up a project.** From the root of a Git repository that’s new to Tabulex, preview the changes first. Already using Tabulex? Read the [upgrade guide](REVIEW-PILOT.md) before changing the project.
+
+```sh
+tabulex setup --dry-run
+```
+
+If the preview looks right, apply it and check the result.
+
+```sh
+tabulex setup
+tabulex check --documents
+tabulex doctor
+```
+
+For Korean records, add `--lang ko` to both `setup` commands. To manage documents only, skip `setup` and run `tabulex init`.
+
+**What to expect.** On a fresh project, `doctor` reports `documents`. A warning about an unconfirmed project status is expected until you update `docs/STATUS.md`. [Set the status and check the decision makers](#in-every-new-repository). For private review, choose one trusted session per project and send it the phrase from `doctor` once.
 
 | File | What goes in it |
 | --- | --- |
@@ -13,31 +44,11 @@ Tabulex reads the decisions you keep in Git and **gives the next AI agent just t
 | `docs/decisions/DL_*.md` | One file per decision records who made it, why and which earlier decisions it replaces. |
 | Optional private ledger | Keep proposals, relays, the scope of the user’s approval and the evidence for that judgment separate. |
 
-**One installation.** In a standalone Git checkout, `setup` prepares local observation where available. `init` installs the document tools alone. For private review, designate one session per project. It receives the full observed history, checks the evidence and can close a review without inventing a decision. Automatic flags set the reading order. The session judges meaning and can be wrong.
+In a standalone Git repository, `setup` can install a local Git hook and agent settings. Review any prompts from the app. In `doctor`, `connections` shows what’s configured and `delivery` shows evidence of events received.
+
+A trusted session reads the full observed history. Flags set the reading order. The session can close a review without a new decision, and it can misjudge the evidence. If a bound project loses access to its ledger, ordinary `tabulex check` stops. `tabulex check --documents` checks shared files only.
 
 [Connections and recovery](OBSERVATION.md) · [Codex, Claude Code and other agents](AGENT-HOSTS.md) · [Design](DESIGN.md) · [Upgrade](REVIEW-PILOT.md)
-
-## Quick start
-
-You’ll need Git, Python 3.9 or later and PyYAML. In the unpacked folder, try a fictional conversation. The user said “this release.” The project heard “every release.” Nothing gets deployed.
-
-```sh
-python3 demo/deploy.py
-```
-
-Run these commands at the root of a fresh Git project. If you already use Tabulex, read the [upgrade and recovery guide](REVIEW-PILOT.md) first. If you downloaded the ZIP, set `tabulex_dir` to the absolute path of the unpacked folder and skip the first two lines.
-
-```sh
-tabulex_dir="$(mktemp -d)"
-git clone --depth 1 --branch v2.1.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
-python3 "$tabulex_dir/tabulex.py" --version
-python3 "$tabulex_dir/tabulex.py" setup --dry-run
-python3 "$tabulex_dir/tabulex.py" setup
-python3 scripts/tabulex.py check --documents
-python3 scripts/tabulex.py doctor
-```
-
-Check for `tabulex 2.1.0`. On a fresh install, `doctor` reports `documents` until you appoint a session. Check `connections` and `delivery` separately. Review the app's own prompts. If you choose private review, send the displayed phrase once in the chosen conversation. A bound project without its ledger stops ordinary `check`. Use `--documents` for shared files alone.
 
 [MIT License](LICENSE)
 
@@ -412,7 +423,7 @@ When the user said it, “this release” was 0.8.2. To an agent starting work a
 
 The agent can quote the user word for word and deploy a release the user never authorized.
 
-Run this command from the Tabulex source directory to reproduce the first three cases in the wine example, this time with “This release” and “Every release.”
+Run this command from the [Tabulex source directory](#set-it-up) to reproduce the first three cases in the wine example, this time with “This release” and “Every release.”
 
 ```sh
 python3 demo/scope.py
@@ -476,7 +487,11 @@ The trusted session is a temporary stand-in for an independent checker. This avo
 
 “For this release, deploy as soon as the tests pass.” The agent had proposed two rules. Both made it into the instructions. One covered 0.8.2. The other covered every release thereafter.
 
-In the [exercise](demo/deploy.py) at the top of the page, follow the second rule.
+Run the [exercise](demo/deploy.py) from the [Tabulex source directory](#set-it-up) and follow the second rule. It uses a temporary repository and deploys nothing.
+
+```sh
+python3 demo/deploy.py
+```
 
 | What the designated session did | Evidence of adoption | Current effect |
 | --- | --- | --- |
@@ -501,7 +516,34 @@ Edits that disappear between observations and research never supplied to the too
 
 ### Set it up
 
-Install **2.1.0** using the [quick start](#quick-start). For an existing installation, [rehearse the upgrade and rollback](REVIEW-PILOT.md) on a copy. Run `setup --dry-run` from the new distribution first.
+Install [from PyPI](#quick-start) once per environment. Run `setup` once per project. If you need a virtual environment, create one outside your repositories and activate it before following the quick start.
+
+```sh
+python3 -m venv "$HOME/.venvs/tabulex"
+. "$HOME/.venvs/tabulex/bin/activate"
+```
+
+In a new shell, repeat only the second line. Local observation uses the Python path saved during setup, so keep that environment in place. If the shell can’t find `tabulex`, try `python -m tabulex_ai --version` with the same Python.
+
+**Existing projects.** Updating the Python package leaves the project’s copy of `scripts/tabulex.py` in place. Back up the project and private history, then [rehearse the upgrade and rollback](REVIEW-PILOT.md) on a copy. Start with `tabulex setup --dry-run`.
+
+**From source.** For the demos and the photography club example, use the [2.1.0 source archive](https://github.com/juhyeonglee0409/tabulex/releases/tag/v2.1.0) or the checkout below. The wheel omits those examples. If you only want to run the demos, stop after the version check and change into the source directory.
+
+```sh
+tabulex_dir="$(mktemp -d)"
+git clone --depth 1 --branch v2.1.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
+python3 -m pip install PyYAML
+python3 "$tabulex_dir/tabulex.py" --version
+```
+
+To install from source instead of PyPI, stay at the root of the target Git project. For a ZIP download, point `tabulex_dir` at the unpacked folder and make sure PyYAML is installed.
+
+```sh
+python3 "$tabulex_dir/tabulex.py" setup --dry-run
+python3 "$tabulex_dir/tabulex.py" setup
+python3 scripts/tabulex.py check --documents
+python3 scripts/tabulex.py doctor
+```
 
 If you need **the earlier 1.7.6 release**, run the commands below at the root of a fresh Git project. If you downloaded the 1.7.6 archive, set `dir` to the unpacked folder and run the last line.
 
@@ -511,7 +553,7 @@ git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "
 python3 "$dir/tabulex.py" init
 ```
 
-Both installers copy the script, terms, templates and a GitHub Actions workflow. They append reading instructions to existing `AGENTS.md` and `CLAUDE.md` files. Review the changes before committing.
+In a fresh project, `setup` and `init` copy the script, terms, templates and a GitHub Actions workflow. They append reading instructions to existing `AGENTS.md` and `CLAUDE.md` files. Review the changes before committing.
 
 ### In every new repository
 
@@ -558,14 +600,14 @@ Mark a policy suggested by an agent as `proposed`. Mark it `accepted` when the u
 
 ### Building and checking the instructions
 
-Run these commands from the root of your project.
+Run these commands from the root of your project. To use the project’s own copy, replace `tabulex` with `python3 scripts/tabulex.py` in the table below.
 
 | Task | Command |
 | --- | --- |
-| Rebuild the current rules and archive inactive records | `python3 scripts/tabulex.py build` |
-| Check the current files for inconsistencies and invalid references | `python3 scripts/tabulex.py check` |
-| Compare the working tree with the last commit | `python3 scripts/tabulex.py check --base HEAD --exact` |
-| Review changes since the feature branch diverged from `main` | `python3 scripts/tabulex.py check --base main` |
+| Rebuild the current rules and archive inactive records | `tabulex build` |
+| Check the current files for inconsistencies and invalid references | `tabulex check` |
+| Compare the working tree with the last commit | `tabulex check --base HEAD --exact` |
+| Review changes since the feature branch diverged from `main` | `tabulex check --base main` |
 
 ### Checking the impact of a change
 
@@ -575,7 +617,7 @@ Try the [photography club example](example/README.md#checking-the-impact-of-a-ch
 python3 tabulex.py impact DL_ALBUM_SCHEDULE_20260410_003 --root example
 ```
 
-In a project where you’ve installed Tabulex, run `python3 scripts/tabulex.py impact <decision-id>`, substituting the actual ID. List the IDs of the decisions each record relies on under `depends-on`. The `impact` command follows those links to find the records worth reviewing.
+In a project where you’ve installed Tabulex, run `tabulex impact <decision-id>`, substituting the actual ID. List the IDs of the decisions each record relies on under `depends-on`. The `impact` command follows those links to find the records worth reviewing.
 
 Here’s what we got when we tried the legion’s bread ration in a separate, temporary Git repository.
 

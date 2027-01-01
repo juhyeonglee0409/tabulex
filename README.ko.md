@@ -1,10 +1,41 @@
 # Tabulex 2.1.0
 
-[English](README.md) · [로마군 이야기](#1-근무-교대) · [구조](#6-타뷸렉스의-구조) · [검사 범위](#8-검사-범위와-한계) · [사용 방법](#10-사용-방법) · [이용 조건](#12-이용-조건)
+[English](README.md) · [빠른 시작](#빠른-시작) · [로마군 이야기](#1-근무-교대) · [구조](#6-타뷸렉스의-구조) · [검사 범위](#8-검사-범위와-한계) · [사용 방법](#10-사용-방법) · [이용 조건](#12-이용-조건)
 
 AI가 한도를 5회에서 50회로 바꿨다. 결정문을 고치는 일은 깜빡했다. 누가 알아챌까? **타뷸렉스 2.1은 작업자가 보고를 생략해도 관찰한 변경을 로컬에 남긴다.**
 
 타뷸렉스는 Git에 기록한 결정문에서 **지금 유효한 규칙만 모아 다음 AI가 읽을 지침을 만든다.** 새 세션은 남은 일과 현재 규칙부터 읽고, 규칙을 바꿀 때는 `impact`로 함께 검토할 결정들을 찾는다.
+
+## 빠른 시작
+
+PyPI에서 **[tabulex-ai](https://pypi.org/project/tabulex-ai/2.1.0/)**를 설치하고 **`tabulex`**로 실행한다. PyPI에 `tabulex`라는 이름으로 등록된 패키지는 PDF에서 표를 추출하는 별개의 도구다.
+
+Git과 Python 3.9 이상이 필요하다. macOS나 Linux에서 계속 사용할 [가상 환경](#설치)을 활성화한 뒤 실행한다. PyYAML은 pip가 함께 설치한다.
+
+```sh
+python -m pip install tabulex-ai==2.1.0
+tabulex --version
+```
+
+`tabulex 2.1.0`이 나오면 설치된 것이다. 여기까지는 프로젝트 파일이 바뀌지 않는다.
+
+**프로젝트에 적용하기.** 타뷸렉스를 처음 쓰는 Git 저장소의 최상위 폴더에서 변경 내용을 먼저 확인한다. 이미 타뷸렉스를 쓰고 있다면 [교체 안내서](REVIEW-PILOT.ko.md)를 먼저 읽는다.
+
+```sh
+tabulex setup --lang ko --dry-run
+```
+
+미리 본 내용대로 적용하려면 다음 명령을 실행한다.
+
+```sh
+tabulex setup --lang ko
+tabulex check --documents
+tabulex doctor
+```
+
+영문 서식은 두 `setup` 명령에서 `--lang ko`를 빼면 된다. 문서만 관리하려면 `setup`을 건너뛰고 `tabulex init --lang ko`를 실행한다.
+
+**처음 확인할 것.** 새 프로젝트에서 `doctor`가 `documents`를 표시하면 문서를 관리할 준비가 된 것이다. `docs/STATUS.md`에 프로젝트 상태를 기록하기 전까지는 상태를 확인하라는 경고가 뜬다. [상태를 기록하고 결정권자를 확인한다](#새-저장소의-최초-설정). 비공개 검토까지 쓰려면 프로젝트마다 신뢰세션 하나를 정하고 그 대화에 `doctor`가 보여 준 문구를 한 번 보낸다.
 
 | 파일 | 역할 |
 | --- | --- |
@@ -13,31 +44,11 @@ AI가 한도를 5회에서 50회로 바꿨다. 결정문을 고치는 일은 깜
 | `docs/decisions/DL_*.md` | 결정 하나당 파일 하나에 결정권자, 이유, 대체 관계를 남긴다. |
 | 선택 기능인 비공개 원장 | 누가 제안하고 전달했는지, 사용자가 어느 부분까지 채택했는지와 그 판단의 근거를 따로 남긴다. |
 
-**한 번 설치하고 평소처럼 일한다.** 독립 Git 저장소에서 `setup`은 가능한 자동 연결까지 준비한다. 문서 관리만 쓰려면 `init`을 쓴다. 비공개 검토를 쓰는 프로젝트에는 신뢰세션을 하나 지정한다. 자동 검토는 읽을 순서를 정한다. 신뢰세션은 관찰한 이력 전체와 근거를 보고 새 결정이 필요 없는 검토도 닫을 수 있다. 뜻을 판단하는 세션도 틀릴 수 있다.
+독립 Git 저장소에서 `setup`은 로컬 Git 훅과 에이전트 설정을 추가할 수 있다. 앱이 요청하는 승인 내용을 살펴본다. `doctor`의 `connections`는 설정된 연결을, `delivery`는 실제로 이벤트를 받은 흔적을 보여 준다.
+
+신뢰세션은 관찰한 변경 이력 전체를 읽는다. 자동 검토는 읽을 순서만 정한다. 신뢰세션은 새 결정이 필요 없는 검토를 종결할 수 있고, 근거를 잘못 해석할 수도 있다. 신뢰세션을 지정한 뒤 원장이 보이지 않으면 일반 `tabulex check`는 중단된다. `tabulex check --documents`는 공유 문서만 검사한다.
 
 [연결과 복구](OBSERVATION.ko.md) · [Codex, Claude Code와 다른 에이전트](AGENT-HOSTS.ko.md) · [설계 철학](DESIGN.ko.md) · [기존 프로젝트 교체](REVIEW-PILOT.ko.md)
-
-## 빠른 시작
-
-Git, Python 3.9 이상과 PyYAML이 필요하다. 압축을 푼 폴더에서 가상 대화로 먼저 확인해 보자. 사용자가 “이번 버전”이라고 말했는데 모든 버전에 적용된 경우다. 실제 배포는 일어나지 않는다.
-
-```sh
-python3 demo/deploy.py --lang ko
-```
-
-아래 명령은 새 Git 프로젝트의 루트에서 실행한다. 이미 타뷸렉스를 쓰고 있다면 [교체 및 복구 안내](REVIEW-PILOT.ko.md)를 먼저 읽는다. ZIP을 받았다면 처음 두 줄 대신 `tabulex_dir`에 압축을 푼 폴더의 절대 경로를 지정한다.
-
-```sh
-tabulex_dir="$(mktemp -d)"
-git clone --depth 1 --branch v2.1.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
-python3 "$tabulex_dir/tabulex.py" --version
-python3 "$tabulex_dir/tabulex.py" setup --lang ko --dry-run
-python3 "$tabulex_dir/tabulex.py" setup --lang ko
-python3 scripts/tabulex.py check --documents
-python3 scripts/tabulex.py doctor
-```
-
-버전이 `tabulex 2.1.0`인지 확인한다. 새 설치에서 `doctor`의 `documents`는 아직 신뢰세션을 지정하지 않았다는 뜻이다. 자동 연결은 `connections`, 수신 근거는 `delivery`에서 따로 확인한다. 앱이 요청하는 승인 내용을 살펴본다. 비공개 검토를 원하면 선택한 대화에 지정 문구를 한 번 보낸다. 지정 후 원장이 보이지 않으면 일반 `check`는 중단된다. 공유 문서만 검사하려면 `--documents`를 쓴다.
 
 [MIT 라이선스](LICENSE)
 
@@ -416,7 +427,7 @@ AI에게 다음과 같이 요청했다고 하자.
 
 AI는 사용자의 말을 정확히 인용하면서도 사용자가 허락한 적 없는 버전을 배포할 수 있다.
 
-타뷸렉스 소스 폴더에서 다음 명령을 실행하면 ‘이번 버전’과 ‘모든 버전’을 가지고 포도주 사례의 첫 세 가지 경우를 재현할 수 있다.
+[타뷸렉스 소스 폴더](#설치)에서 다음 명령을 실행하면 ‘이번 버전’과 ‘모든 버전’을 가지고 포도주 사례의 첫 세 가지 경우를 재현할 수 있다.
 
 ```sh
 python3 demo/scope.py --lang ko
@@ -480,7 +491,11 @@ python3 demo/scope.py --lang ko
 
 사용자가 “이번 버전은 테스트가 통과하면 바로 배포해 줘”라고 답했다. AI가 먼저 제안했던 두 문장이 모두 지침에 남았다. 하나는 0.8.2에 관한 것이고, 다른 하나는 그 뒤에 나올 모든 버전에 관한 것이다.
 
-첫 화면의 [실습](demo/deploy.py)에서 이후 버전의 규칙만 따라가 보자.
+[타뷸렉스 소스 폴더](#설치)에서 [실습](demo/deploy.py)을 실행하고 두 번째 규칙만 따라가 보자. 임시 저장소를 사용하며 실제 배포는 일어나지 않는다.
+
+```sh
+python3 demo/deploy.py --lang ko
+```
 
 | 신뢰세션의 조치 | 사용자 채택 근거 | 현재 효력 |
 | --- | --- | --- |
@@ -505,7 +520,34 @@ python3 demo/scope.py --lang ko
 
 ### 설치
 
-**2.1.0**은 [빠른 시작](#빠른-시작)에서 설치한다. 기존 프로젝트에서는 [사본에서 교체와 복구](REVIEW-PILOT.ko.md)를 먼저 확인한다. 새 배포본의 `setup --dry-run`으로 변경 범위를 살펴본다.
+[PyPI 설치](#빠른-시작)는 파이썬 환경마다 한 번, 프로젝트 설정은 저장소마다 한 번 한다. 가상 환경이 없다면 저장소 밖에 만들고 활성화한 뒤 빠른 시작으로 돌아간다.
+
+```sh
+python3 -m venv "$HOME/.venvs/tabulex"
+. "$HOME/.venvs/tabulex/bin/activate"
+```
+
+새 터미널에서는 두 번째 줄만 실행한다. 자동 관찰은 설정할 때 저장한 파이썬 경로를 사용하므로 이 환경을 유지한다. `tabulex` 명령을 찾지 못하면 설치에 쓴 파이썬으로 `python -m tabulex_ai --version`을 실행해 본다.
+
+**이미 타뷸렉스를 쓰는 프로젝트.** pip로 패키지를 업데이트해도 프로젝트에 복사한 `scripts/tabulex.py`는 그대로 남는다. 프로젝트와 비공개 이력을 백업하고 [사본에서 교체와 복구](REVIEW-PILOT.ko.md)를 먼저 확인한다. `tabulex setup --dry-run`으로 변경 범위를 살펴본다.
+
+**소스에서 실행하기.** 실습과 사진 동호회 예제는 휠에 포함되지 않는다. [2.1.0 소스 압축 파일](https://github.com/juhyeonglee0409/tabulex/releases/tag/v2.1.0)을 받거나 아래 명령으로 소스를 내려받는다. 실습만 하려면 버전을 확인한 뒤 소스 폴더로 이동한다.
+
+```sh
+tabulex_dir="$(mktemp -d)"
+git clone --depth 1 --branch v2.1.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
+python3 -m pip install PyYAML
+python3 "$tabulex_dir/tabulex.py" --version
+```
+
+PyPI 대신 소스에서 설치하려면 적용할 Git 프로젝트의 최상위 폴더에서 다음 명령을 실행한다. ZIP을 받았다면 `tabulex_dir`에 압축을 푼 폴더의 절대 경로를 지정하고 PyYAML이 설치돼 있는지 확인한다.
+
+```sh
+python3 "$tabulex_dir/tabulex.py" setup --lang ko --dry-run
+python3 "$tabulex_dir/tabulex.py" setup --lang ko
+python3 scripts/tabulex.py check --documents
+python3 scripts/tabulex.py doctor
+```
 
 **이전 버전 1.7.6**이 필요하다면 새 Git 프로젝트의 루트에서 아래 명령만 실행한다. 압축 파일을 받았다면 `dir`에 압축을 푼 경로를 지정하고 마지막 줄을 실행한다.
 
@@ -515,7 +557,7 @@ git clone --depth 1 --branch v1.7.6 https://github.com/juhyeonglee0409/tabulex "
 python3 "$dir/tabulex.py" init --lang ko
 ```
 
-두 경우 모두 스크립트, 이용 조건, 문서 서식, GitHub Actions 검사 파일이 들어간다. `AGENTS.md`와 `CLAUDE.md`가 있으면 뒤에 읽기 지침이 붙는다. 커밋 전에 변경 내역을 확인한다.
+새 프로젝트에 `setup`이나 `init`을 실행하면 스크립트, 이용 조건, 문서 서식, GitHub Actions 검사 파일이 들어간다. `AGENTS.md`와 `CLAUDE.md`가 있으면 뒤에 읽기 지침이 붙는다. 커밋 전에 변경 내역을 확인한다.
 
 ### 새 저장소의 최초 설정
 
@@ -562,14 +604,14 @@ AI가 제안한 정책은 `proposed`로 기록한다. 사용자가 확정하면 
 
 ### 지침 생성과 검사
 
-프로젝트의 최상위 폴더에서 실행한다.
+프로젝트의 최상위 폴더에서 실행한다. 프로젝트에 복사된 버전을 쓰려면 아래 명령의 `tabulex`를 `python3 scripts/tabulex.py`로 바꾼다.
 
 | 확인할 내용 | 명령 |
 | --- | --- |
-| 현재 규칙 생성과 유효하지 않은 결정문 정리 | `python3 scripts/tabulex.py build` |
-| 현재 문서 사이의 불일치와 잘못된 참조 | `python3 scripts/tabulex.py check` |
-| 마지막 커밋과 현재 작업 파일의 차이 | `python3 scripts/tabulex.py check --base HEAD --exact` |
-| 기능 브랜치가 `main`에서 갈라진 이후의 변경 | `python3 scripts/tabulex.py check --base main` |
+| 현재 규칙 생성과 유효하지 않은 결정문 정리 | `tabulex build` |
+| 현재 문서 사이의 불일치와 잘못된 참조 | `tabulex check` |
+| 마지막 커밋과 현재 작업 파일의 차이 | `tabulex check --base HEAD --exact` |
+| 기능 브랜치가 `main`에서 갈라진 이후의 변경 | `tabulex check --base main` |
 
 ### 결정 변경의 영향 확인하기
 
@@ -579,7 +621,7 @@ AI가 제안한 정책은 `proposed`로 기록한다. 사용자가 확정하면 
 python3 tabulex.py impact DL_ALBUM_SCHEDULE_20260410_003 --root example
 ```
 
-설치한 프로젝트에서는 `python3 scripts/tabulex.py impact <결정 번호>`에 실제 결정 번호를 넣는다. 각 결정문에서 근거가 된 결정의 번호를 `depends-on`에 적어 두면, `impact`가 그 연결을 따라가며 검토할 항목을 보여 준다.
+설치한 프로젝트에서는 `tabulex impact <결정 번호>`에 실제 결정 번호를 넣는다. 각 결정문에서 근거가 된 결정의 번호를 `depends-on`에 적어 두면, `impact`가 그 연결을 따라가며 검토할 항목을 보여 준다.
 
 앞서 로마군의 빵 배급 사례를 별도의 임시 Git 저장소에서 시험한 결과는 다음과 같다.
 
