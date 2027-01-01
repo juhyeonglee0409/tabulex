@@ -10,6 +10,8 @@
 
 **짧게 읽기**　[00](journal/ko/00.md) → [01](journal/ko/01.md) → [02](journal/ko/02.md) → [16](journal/ko/16.md) → [17](journal/ko/17.md) → [19](journal/ko/19.md)
 
+[타뷸렉스로 돌아가기](../README.ko.md) · [직접 사용해 보기](../README.ko.md#빠른-시작)
+
 | 장 | 읽을거리 | 남는 질문 |
 |---|---|---|
 | 00 | [취소할 명령은 몇 번입니까?](journal/ko/00.md) | 장군의 말을 그대로 적고도 어떻게 없던 명령이 생겼을까? |

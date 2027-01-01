@@ -113,12 +113,14 @@ header:after{width:23px;flex-shrink:1}
 #notice pre{white-space:pre-wrap;max-width:100%;font-family:inherit}
 @media screen and (max-width:470px){.grid table{table-layout:fixed;width:100%} .grid td,.grid th{min-width:0;overflow-wrap:anywhere;word-break:normal} #sstart th:first-child{width:15%}#sstart td:nth-child(2){width:39%}#stime th:first-child{width:24%}#snotes table th:last-child{width:auto} .steps li b{max-width:52%;flex-shrink:0} .steps li{overflow-wrap:anywhere}}
 @media print{header a{display:none}#notice pre{display:block}}
+.product-links{display:flex;flex-wrap:wrap;gap:2px 1em;font-size:.92em}.product-links a{white-space:nowrap}
 h1,h2{overflow-wrap:normal}#sstart>p:nth-of-type(3){display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;}#sstart>p:nth-of-type(3) a{white-space:nowrap}#sstart>p:nth-of-type(4){font-size:1em;max-width:690px;margin:22px 0 14px}#sstart>p:nth-of-type(5){font-size:.93em;line-height:2.15;color:var(--deep)}#sstart>p:nth-of-type(5) a{display:inline-block;padding:0 3px;font-variant-numeric:tabular-nums}@media screen and (max-width:480px){#sstart>p:nth-of-type(5) strong{display:block}#sstart>p:nth-of-type(5) a{padding:0 2px}#sstart>p:nth-of-type(5){font-size:.92em}}</style><body><nav aria-label="원고 바로가기"><div><b>Tabulex</b><a href="#sstart" aria-label="목차 RESEARCH JOURNAL">목차</a><a href="#stime" aria-label="연표 두 줄 연표">연표</a><a href="#s00" aria-label="00 프롤로그">00</a><a href="#s01" aria-label="01 대화의 경로">01</a><a href="#s02" aria-label="02 판정의 위임">02</a><a href="#s03" aria-label="03 처음 고른 말">03</a><a href="#s04" aria-label="04 기록의 계보">04</a><a href="#s05" aria-label="05 실험 A · B · C">05</a><a href="#s06" aria-label="06 실험 D · E · F · G">06</a><a href="#s07" aria-label="07 실험 H · I">07</a><a href="#s08" aria-label="08 실험 J ~ N">08</a><a href="#s09" aria-label="09 실험 O · P · Q">09</a><a href="#s10" aria-label="10 첫 초안">10</a><a href="#s11" aria-label="11 실험 R · S">11</a><a href="#s12" aria-label="12 E′와 후속 시험">12</a><a href="#s13" aria-label="13 실험 T · U">13</a><a href="#s14" aria-label="14 두 번째 초안">14</a><a href="#s15" aria-label="15 지침을 읽다">15</a><a href="#s16" aria-label="16 인계의 실패">16</a><a href="#s17" aria-label="17 정답표의 범위">17</a><a href="#s18" aria-label="18 첫 답과 선택">18</a><a href="#s19" aria-label="19 판단을 다시 펼치다">19</a><a href="#sexample" aria-label="사례 가상 사례">사례</a><a href="#snotes" aria-label="근거 검산 노트">근거</a></div><i></i></nav><main><section id="sstart"><header>RESEARCH JOURNAL<a hreflang="en" lang="en" href="Tabulex-Journal.en.html#sstart">English ↗</a></header><h1>AI와 협업할 때 결정은 어떻게 달라지는가</h1>
 <p>타뷸렉스 연구일지 · 00~19장</p>
 <p>장군이 매일 포도주를 두 잔씩 주라는 명령을 취소했다. 서기는 취소한 날짜를 적었다. 그 명령을 내린 날짜는 빈칸으로 남았다.</p>
 <p><a href="#s00">처음부터 읽기</a> <a href="#s15">15장부터</a> <a href="#stime">연표</a> <a href="#snotes">근거</a> <a href="#saxioms">두 공리안</a> <a href="#slimits">근거 공개 범위와 한계</a></p>
 <p>누가 무엇을 어디까지 채택했는지 판단하도록 사용자가 지정한 AI 세션을 <strong>신뢰세션</strong>이라 부른다. 왜 이 일을 한 세션에 맡겼을까? 그 판단이 틀리면 다음 사람은 무엇을 보고 바로잡을까?</p>
 <p><strong>짧게 읽기</strong>　<a href="#s00">00</a> → <a href="#s01">01</a> → <a href="#s02">02</a> → <a href="#s16">16</a> → <a href="#s17">17</a> → <a href="#s19">19</a></p>
+<p class="product-links"><a href="https://github.com/juhyeonglee0409/tabulex/blob/main/README.ko.md" target="_blank" rel="noreferrer">타뷸렉스로 돌아가기 ↗</a> <a href="https://github.com/juhyeonglee0409/tabulex/blob/main/README.ko.md#빠른-시작" target="_blank" rel="noreferrer">직접 사용해 보기 ↗</a></p>
 <div class="grid"><table><thead><tr><th scope="col">장</th><th scope="col">읽을거리</th><th scope="col">남는 질문</th></tr></thead><tbody>
 <tr><th scope="row">00</th><td><a href="#s00">취소할 명령은 몇 번입니까?</a></td><td>장군의 말을 그대로 적고도 어떻게 없던 명령이 생겼을까?</td></tr>
 <tr><th scope="row">01</th><td><a href="#s01">같은 모델의 두 대화는 언제 갈라질까</a></td><td>익숙한 세션을 계속 쓰면 무엇이 남을까?</td></tr>
@@ -971,7 +973,8 @@ h1,h2{overflow-wrap:normal}#sstart>p:nth-of-type(3){display:flex;align-items:cen
 <p>서기는 취소 기록에서 어제 날짜를 지웠다. 왜 비웠는지 다음 서기가 알 수 있게 한 줄을 남겼다.</p>
 <blockquote><p>승전일 명령은 그날 저녁 두 잔이었다. 매일 읽는 판에 올린 사람은 나다.</p></blockquote>
 <p>이튿날 저녁, 새로 온 병사는 오른쪽 줄부터 포도주를 돌렸다. 한 잔씩이었다.</p>
-<p><a href="#s00">첫 장의 빈칸으로</a> · <a href="#closing">신뢰세션과 운영 구상의 근거</a> · <a href="#sstart">전체 목차</a></p></section>
+<p><a href="#s00">첫 장의 빈칸으로</a> · <a href="#closing">신뢰세션과 운영 구상의 근거</a> · <a href="#sstart">전체 목차</a></p>
+<p class="product-links"><a href="https://github.com/juhyeonglee0409/tabulex/blob/main/README.ko.md" target="_blank" rel="noreferrer">타뷸렉스로 돌아가기 ↗</a> <a href="https://github.com/juhyeonglee0409/tabulex/blob/main/README.ko.md#빠른-시작" target="_blank" rel="noreferrer">직접 사용해 보기 ↗</a></p></section>
 <section id="sexample"><header>가상 사례<a hreflang="en" lang="en" href="Tabulex-Journal.en.html#sexample">English ↗</a></header><h1>두 잔이 다시 나온 세 가지 이유</h1>
 <p>타뷸렉스 README의 로마군 이야기를 바탕으로 만든 가상 사례다. 아래 세 경로는 같은 결과가 어디서 생길 수 있는지 비교하기 위한 가정이다. 실험에서 센 사건 수에는 들어가지 않는다.</p>
 <h2>처음 나무판 두 개에 적힌 것</h2>

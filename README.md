@@ -11,7 +11,7 @@ Tabulex reads the decisions you keep in Git and **gives the next AI agent just t
 | `docs/decisions/DL_*.md` | One file per decision records who made it, why and which earlier decisions it replaces. |
 | Optional private ledger | Keep proposals, relays, the scope of the user’s approval and the evidence for that judgment separate. |
 
-**Stable release.** A new installation starts with documents. If you opt in, one Codex Desktop session you designate judges what the user meant. Tabulex cannot yet check that interpretation independently. [Design](DESIGN.md) · [Try an upgrade in a copy](REVIEW-PILOT.md)
+**Stable release.** A new installation starts with documents. If you opt in, one Codex Desktop session you designate judges what the user meant. Tabulex cannot yet check that interpretation independently. [Design](DESIGN.md) · [Research journal](research/README.md) · [Try an upgrade in a copy](REVIEW-PILOT.md)
 
 ## Quick start
 
@@ -263,6 +263,10 @@ The general, who’d been watching the proceedings, called the soldier over.
 
 The general had to rescind an order he had never given.
 
+*Later that evening, the clerk went looking for the general again.*
+
+[Research journal 00 — Which order are we rescinding, sir? →](research/journal/en/00.md)
+
 ## 6. How Tabulex works
 
 Here’s what the legion’s system of keeping records looks like in a Git project.
@@ -468,6 +472,17 @@ For now, the user designates a single trusted session to read the original conve
 
 The trusted session is a temporary stand-in for an independent checker. This avoids calling another model for every decision or asking the user the same questions over and over. If the trusted session itself gets the meaning wrong, there’s still no independent check on its judgment.
 
+### Why entrust one session with that judgment?
+
+While designing 2.0, we tested an independent checker. In 28 cases, the system had misread a source text and its paraphrase in the same way. The earlier checker flagged 4 of those cases. The revised checker flagged 25.
+
+The question that mattered most to Tabulex was who had the authority to decide. On that part of the test, **the revised checker flagged one more error and raised nine new false alarms.**
+
+What would happen if every warning put a decision on hold?
+
+- [From an independent checker to a trusted session — The experiment that changed the design](research/journal/en/02.md)
+- [When the trusted session is wrong — What can the next reader check?](research/journal/en/19.md)
+
 ### When did this release become every release?
 
 “For this release, deploy as soon as the tests pass.” The agent had proposed two rules. Both made it into the instructions. One covered 0.8.2. The other covered every release thereafter.
@@ -597,6 +612,8 @@ When you retire or replace a decision, the original record and the reasons for i
 | [Recording guide](template/docs/decisions/README.md) | Writing and changing decisions |
 | [Example project](example/README.md) | A working set of files and dependencies |
 | [Extended form](template-extended/EXTENDED.md) | Linking research to releases |
+| [Research journal](research/README.md) | How decisions change across AI handoffs and the experiments behind Tabulex |
+| [Evidence](research/evidence/notes.md) and [limitations](research/limitations.md) | Samples, calculations and what readers can verify |
 | [Changelog](CHANGELOG.md) | Changes by version |
 | [한국어 README](README.ko.md) | Korean edition |
 

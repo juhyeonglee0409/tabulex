@@ -10,6 +10,8 @@ A **trusted session** is an AI session the user authorizes to judge who adopted 
 
 **Short route**　[00](journal/en/00.md) → [01](journal/en/01.md) → [02](journal/en/02.md) → [16](journal/en/16.md) → [17](journal/en/17.md) → [19](journal/en/19.md)
 
+[Back to Tabulex](../README.md) · [Try it yourself](../README.md#quick-start)
+
 | Ch. | Chapter | Question |
 |---|---|---|
 | 00 | [Which order are we rescinding, sir?](journal/en/00.md) | How did copying an order exactly create an order nobody gave? |
