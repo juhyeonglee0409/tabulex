@@ -1,23 +1,27 @@
-# Tabulex 2.0.0 · Review and upgrade guide
+# Tabulex 2.1.0 · Review and upgrade guide
 
 [한국어](REVIEW-PILOT.ko.md) · [Start here](README.md) · [Design](DESIGN.md)
 
-Tabulex 2.0 keeps the 1.7.6 document format. New installations start in document mode. Keep the original project and a full backup. Rehearse the upgrade in a copy first.
+2.1 retains the existing document format. Fresh installations have no ruling authority until appointment. Local observation can operate before appointment.
 
 - **First look** — run `python3 demo/deploy.py` from the unpacked folder.
 - **New project** — go to [start in a disposable project](#o05--start-in-a-disposable-git-project).
 - **Existing 1.7 project** — use the upgrade section below. For an existing 2.0 ledger see [restoration](#o04--restore-a-private-ledger).
 - **Teammate's clone** — see [what each check establishes](#what-each-check-establishes).
 
+## Upgrading MIT 2.0.0 to 2.1.0
+
+Read [observation and recovery](OBSERVATION.md) and use a copy first. Back up current documents, private book and original conversations. Pause work. Run the new script with `setup --dry-run` in the project and look for the unmodified MIT 2.0.0 upgrade. Repeat without the preview flag. Check documents and the existing authority. Keep the original appointment. Manual migration instructions below apply to 1.7 and the earlier alpha only.
+
 ## Upgrading from 2.0.0-alpha.1
 
 Leave `init` and `setup` for new installations. Check the existing project and back up the private ledger and original conversations as well. Review any customized files before replacing them. With work paused at the original project path, copy `tabulex.py` and `template/scripts/TABULEX-LICENSE.txt` together to `scripts/tabulex.py` and `scripts/TABULEX-LICENSE.txt`. Preserve the project’s own `LICENSE`, configuration, decisions, ledger and transcripts. The bundled alpha workflow still works.
 
-Check for `2.0.0` with `python3 scripts/tabulex.py --version`, then run `doctor` and `check`. On a bound project also run `check --authority`. Keep the existing appointment. Before changing paths, see [ledger recovery](#o04--restore-a-private-ledger). If nothing else has changed, restore both previous files together to roll back.
+Check for `2.1.0` with `python3 scripts/tabulex.py --version`, then run `doctor` and `check`. On a bound project also run `check --authority`. Keep the existing appointment. Before changing paths, see [ledger recovery](#o04--restore-a-private-ledger). If nothing else has changed, restore both previous files together to roll back.
 
 ## Tested environments
 
-The ARM64 release matrix runs the same 396 tests with PyYAML 6.0.3 on each configuration below.
+The release checks use PyYAML 6.0.3 and the same synthetic test suite across the twelve ARM64 configurations below.
 
 | System | Git | CPython versions tested |
 | --- | --- | --- |
@@ -28,7 +32,7 @@ Two [GitHub Actions jobs](https://github.com/juhyeonglee0409/tabulex/actions/wor
 
 ## O06 · Upgrade an existing 1.7 project in a copy
 
-Keep the installed project. `setup` creates a new installation and refuses to replace a missing or different script in a configured one. These steps cover the usual 1.7.0–1.7.6 layout. Start with an unbound copy. For an existing private ledger, see O04.
+For 1.7.0–1.7.6, upgrade an unbound copy manually. For an existing ledger see O04. Use the managed procedure above for MIT 2.0.0.
 
 1. Save a complete private snapshot, including local edits, ignored evidence and empty folders named in `history`. Work on a separate copy with its Git history. Run the installed `python3 scripts/tabulex.py check`, note all warnings and record the starting commit as `BASE`. Keep hashes of the actual files too. Git alone cannot represent uncommitted work. Resolve baseline errors before comparing.
 2. Compare the installed script against its original version. If it was customized, review those changes before replacing anything. In the copy put the reviewed `tabulex.py` at `scripts/tabulex.py`. Keep decisions, studies, releases, status, configuration, evidence and local instructions intact. Copy `template/scripts/TABULEX-LICENSE.txt` to `scripts/TABULEX-LICENSE.txt` alongside it. Stop if an existing notice differs from its original. Keep the project’s own `LICENSE`.
@@ -68,7 +72,7 @@ For Korean output add `--lang ko` to both setup commands. For the extended form 
 
 You can stop after the document check. Check the project status and edit the areas and owner in the configuration before appointing a reviewer. Binding pins the configuration. The starter status is deliberately unconfirmed. Run `doctor` again after editing. Its `phrase` depends on this path and configuration.
 
-1. Open the chosen Codex Desktop conversation for this project. Send the displayed phrase on its own, once. Do not send log paths, identifiers or private keys. A conversation outside the project may need to be told where to work first.
+1. Open the chosen agent conversation for this project. Send the displayed phrase on its own, once. Do not send log paths, identifiers or private keys. A conversation outside the project may need to be told where to work first.
 2. The assistant follows the installed agent instructions. It prepares the registration and records the native call. A request to install has no authority. The user never needs to compose the native call.
 3. `doctor` should show `state` as `bound` and `this_session` as true when run from that same conversation. Run `check --authority` to verify local history, `trail --event EVENT` to verify a call, and `handoff` to see the current rules. A different reader can still inspect shared documents.
 
@@ -82,15 +86,15 @@ You can stop after the document check. Check the project status and edit the are
 
 ### What the assistant does
 
-In the project root, after the owner sends the exact sentence, run `python3 scripts/tabulex.py trust --prepare --phrase`. Use the decoded `first_line` verbatim as the first line of a completed native Codex exec call. Run the returned `command` in the same project. If the call has not been flushed, retry the command with the same event. The CLI uses the current runtime thread, the matching local session file and the latest direct user message. Preparation writes nothing. A quotation, a tool output, a later user message or a marker for another project cannot complete that prepared registration.
+After the direct owner message, run `python3 scripts/tabulex.py trust --prepare --phrase`. Use `first_line` in the host's completed action, then execute the returned command separately. See [agent hosts](AGENT-HOSTS.md) for the two steps, identifiers and limits.
 
-Normally the script looks under the Codex home sessions folder. If there is more than one candidate, pass `--session` with the matching absolute path at both steps. This cannot select a different thread. No other model is requested. A missing marker after an interrupted write can be completed by retrying the identical event from the same session with the original message still current. If the owner has since spoken, keep the private receipt and inspect the incomplete pair before proceeding.
+For Codex the script looks under the Codex home sessions folder. If there is more than one candidate, pass `--session` with the matching absolute path at both steps. This cannot select a different thread. No other model is requested. A missing marker after an interrupted write can be completed by retrying the identical event from the same session with the original message still current. If the owner has since spoken, keep the private receipt and inspect the incomplete pair before proceeding.
 
 Both `setup` and `init` set `initial-appointment: phrase` on new projects. The older `setup --phrase` spelling still works. The first appointment rejects manual `bind` and `trust --prepare --current` in those projects. Existing settings and designations are preserved. A previous configuration without that field retains its earlier options. Check `doctor` for the effective policy. Subsequent rulings require no repeated appointment. The phrase checks text, and cannot establish the identity of the person operating the computer.
 
 ## What each check establishes
 
-The document workflow and the optional Codex Desktop review workflow operate independently. A checkout has one designated interpreter at a time. Cloning the project conveys no authority. The tool records attribution, scope and state separately. An unconfirmed historical approval leaves a rule in its existing state. Only an explicit hold suspends it.
+The document workflow and the optional session review workflow operate independently. A checkout has one designated interpreter at a time. Cloning the project conveys no authority. The tool records attribution, scope and state separately. An unconfirmed historical approval leaves a rule in its existing state. Only an explicit hold suspends it.
 
 Run these commands inside a disposable project created with this copy.
 
@@ -152,9 +156,9 @@ To run the original review subset, use `python3 -B -m unittest discover -s tests
 
 ## Where authority comes from
 
-The designated Codex thread is the sole interpreter. Its recorded decisions and self-decisions need no countersignature, score, reason, quote, witness or second model. Authority to interpret a ruling and the person it credits are recorded separately. A missing quote stays missing.
+The designated session is the sole interpreter. Its recorded decisions and self-decisions need no countersignature, score, reason, quote, witness or second model. Authority to interpret a ruling and the person it credits are recorded separately. A missing quote stays missing.
 
-The transport in 2.0 is the first line of an actual completed Codex Desktop `response_item` of type `custom_tool_call`, name `exec`. The line consists of `// TABULEX ` followed by a single JSON object. No prose, shell output, copied chat summary or command-line field is interpreted as an approval. The native call itself is the machine-readable ruling. Free-form conversation alone is not parsed. Recording the intended action is the designated session's job.
+The examples below use Codex. For other hosts see [the adapter format](AGENT-HOSTS.md). The transport in 2.0 is the first line of an actual completed Codex Desktop `response_item` of type `custom_tool_call`, name `exec`. The line consists of `// TABULEX ` followed by a single JSON object. No prose, shell output, copied chat summary or command-line field is interpreted as an approval. The native call itself is the machine-readable ruling. Free-form conversation alone is not parsed. Recording the intended action is the designated session's job.
 
 ## Local workflow
 
@@ -185,7 +189,7 @@ Use these commands with a bound local copy and JSON on standard input. Output fr
 4. `collect` takes the same requests and saves the selected text in the private book. The returned content IDs bind the source selection to a specific draft. Provide one ID as `evidence` in each relevant `capture` item. The inbox shows each distinct packet once. A missing source may be recorded as an `unavailable` explanation instead. Direct rulings still work without source links. `inspect` takes an array of evidence IDs to recheck or `{"item": "DL_COLOR_20250101_001"}` to read a decided item's private excerpts and current match status.
 5. The existing one-active-decision-per-topic check still applies. `inbox` lists shared topics. For independent obligations in a pending batch, `capture` also accepts `{"batch":"SNAPSHOT","rekey":{"DL_COLOR_20250101_001":"DL_COVER_20250101_001"}}`. This changes only a pending topic, preserves the earlier draft and invalidates its old vote. Reopen the inbox and decide on the updated batch.
 
-The readers support the tested local Codex and Claude transcript structures. Only the designated Codex session can issue a ruling. Multi-block process messages, unpaired results without call IDs and other unrecognized formats may be absent from the index. The transcript format and machine are trusted. Real but irrelevant references also pass byte checks. Select the pertinent passages and give each independent proposal a separate verdict. Appending to the file is safe for existing addresses. Moving or rewriting it may prevent reinspection.
+The readers support the tested local Codex and Claude transcript structures. Only the designated session can issue a ruling. Multi-block process messages, unpaired results without call IDs and other unrecognized formats may be absent from the index. The transcript format and machine are trusted. Real but irrelevant references also pass byte checks. Select the pertinent passages and give each independent proposal a separate verdict. Appending to the file is safe for existing addresses. Moving or rewriting it may prevent reinspection.
 
 ## M05 · One item at a time
 

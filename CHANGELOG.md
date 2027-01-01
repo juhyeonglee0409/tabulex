@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0
+
+- Keep one reviewer per project across Codex, Claude Code and the local adapter format. Existing designations and approval records retain their meaning.
+- Ask before adding an eligible installation to an existing group. Report local connections, event delivery and transcript evidence separately.
+- Setup connects local change observation to Git and supported clients where available. Existing user hooks and settings take precedence.
+- Private handoffs include every observed revision, including returns and reviewed changes. Priority sets the reading order. A designated session can close a review with evidence when no decision is needed.
+- Link supplied sources to rules and see which premises need review. Snapshot the local observation store independently of the private ledger.
+
 ## 2.0.0
 
 First stable release of 2.0. The executable differs from 2.0.0-alpha.1

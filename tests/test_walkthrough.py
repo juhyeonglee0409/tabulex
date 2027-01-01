@@ -67,6 +67,6 @@ class Reader(unittest.TestCase):
                 self.assertEqual(re.findall(pattern, en, re.M), re.findall(pattern, ko, re.M), name)
         for name in ("README.md", "README.ko.md"):
             text = read(name)
-            self.assertEqual(re.findall(r"git clone .*?--branch (\S+)", text), ["v2.0.0", "v1.7.6"])
+            self.assertEqual(re.findall(r"git clone .*?--branch (\S+)", text), ["v2.1.0", "v1.7.6"])
             self.assertLess(text.index("demo/deploy.py"), text.index("git clone"))
             self.assertIn("REVIEW-PILOT", text)

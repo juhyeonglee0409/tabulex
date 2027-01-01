@@ -1,6 +1,6 @@
 # What gives a rule its force?
 
-[한국어](DESIGN.ko.md) · [Tabulex](README.md) · [1.7 recording rules](RULES.md) · [2.0 review guide](REVIEW-PILOT.md)
+[한국어](DESIGN.ko.md) · [Tabulex](README.md) · [1.7 recording rules](RULES.md) · [Review guide](REVIEW-PILOT.md)
 
 **A suggestion repeated a hundred times still has one source.**
 
@@ -52,3 +52,7 @@ A teammate can inspect shared Markdown and check a clone without taking ownershi
 Tabulex relies on the integrity of the local machine. A missing ledger calls for recovery. An absent source leaves a gap. A person or process able to rewrite the originals and all local evidence can defeat these comparisons. The [recovery guide](REVIEW-PILOT.md) describes what survives a move.
 
 The aim is simple. When the next agent asks “Why every release?”, it should find what we know, what remains open and who last made the call.
+
+## Observation and judgment
+
+Ask the person who might forget a report to count the missing reports, and a quiet day looks perfect. Version 2.1 compares the file revisions it can see. The machine orders the review. One designated session per project judges meaning. Across hosts, a session’s authority and the evidence of the owner’s consent remain separate. [Coverage and limits](AGENT-HOSTS.md)

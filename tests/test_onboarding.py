@@ -107,7 +107,13 @@ class Installation(Project):
                 self.assertEqual(self.snapshot(), {})
                 self.assertFalse(t.private_folder(self.root).exists())
                 self.assertTrue(preview["phrase_required"])
-                self.assertEqual(len(preview["create"]), 9)
+                # The nine shared files are fixed. Each locally detected app
+                # also gets exactly one private hook file on a fresh checkout.
+                clients = {".codex/hooks.json", ".claude/settings.local.json"}
+                detected = {k for k in clients if (Path.home() / Path(k).parent).is_dir()}
+                self.assertEqual(set(preview["create"]) & clients, detected)
+                self.assertEqual(len(set(preview["create"]) - clients), 9)
+                self.assertEqual(len(preview["create"]), 9 + len(detected))
                 self.assertIn("scripts/TABULEX-LICENSE.txt", preview["create"])
                 result = self.cli("setup", "--lang", lang)
                 self.assertTrue(result["phrase_required"])

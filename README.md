@@ -1,6 +1,8 @@
-# Tabulex 2.0.0
+# Tabulex 2.1.0
 
 [한국어](README.ko.md) · [The Roman legion](#1-change-of-shift) · [How it works](#6-how-tabulex-works) · [What it checks](#8-what-the-checker-can-tell-you) · [Using Tabulex](#10-using-tabulex) · [License](#12-license)
+
+A developer changes a limit from 5 to 50 and forgets to update the decision. Who notices? **Tabulex 2.1 keeps a local history of the changes it observes, even when the person or agent doing the work writes no report.**
 
 Tabulex reads the decisions you keep in Git and **gives the next AI agent just the rules still in force**. A new session starts with the work left to do and the rules that apply. When a rule changes, `impact` shows which other decisions to revisit.
 
@@ -11,7 +13,9 @@ Tabulex reads the decisions you keep in Git and **gives the next AI agent just t
 | `docs/decisions/DL_*.md` | One file per decision records who made it, why and which earlier decisions it replaces. |
 | Optional private ledger | Keep proposals, relays, the scope of the user’s approval and the evidence for that judgment separate. |
 
-**Stable release.** A new installation starts with documents. If you opt in, one Codex Desktop session you designate judges what the user meant. Tabulex cannot yet check that interpretation independently. [Design](DESIGN.md) · [Try an upgrade in a copy](REVIEW-PILOT.md)
+**One installation.** In a standalone Git checkout, `setup` prepares local observation where available. `init` installs the document tools alone. For private review, designate one session per project. It receives the full observed history, checks the evidence and can close a review without inventing a decision. Automatic flags set the reading order. The session judges meaning and can be wrong.
+
+[Connections and recovery](OBSERVATION.md) · [Codex, Claude Code and other agents](AGENT-HOSTS.md) · [Design](DESIGN.md) · [Upgrade](REVIEW-PILOT.md)
 
 ## Quick start
 
@@ -25,7 +29,7 @@ Run these commands at the root of a fresh Git project. If you already use Tabule
 
 ```sh
 tabulex_dir="$(mktemp -d)"
-git clone --depth 1 --branch v2.0.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
+git clone --depth 1 --branch v2.1.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
 python3 "$tabulex_dir/tabulex.py" --version
 python3 "$tabulex_dir/tabulex.py" setup --dry-run
 python3 "$tabulex_dir/tabulex.py" setup
@@ -33,7 +37,7 @@ python3 scripts/tabulex.py check --documents
 python3 scripts/tabulex.py doctor
 ```
 
-Expect `tabulex 2.0.0` and a `doctor` state of `documents`. To appoint a session on a fresh installation, send the confirmation phrase once. If a bound project loses access to its ledger, plain `check` stops. The explicit `--documents` check covers shared files only.
+Check for `tabulex 2.1.0`. On a fresh install, `doctor` reports `documents` until you appoint a session. Check `connections` and `delivery` separately. Review the app's own prompts. If you choose private review, send the displayed phrase once in the chosen conversation. A bound project without its ledger stops ordinary `check`. Use `--documents` for shared files alone.
 
 [MIT License](LICENSE)
 
@@ -349,7 +353,7 @@ The better the search, the likelier it is to find all three. You still have to e
 
 Tabulex asks you to record that distinction when you make the decision. Once it’s recorded, compiling the current rules requires no judgment from a language model.
 
-You can run Tabulex without a separate database, central server, embedding model, search index or account with an AI provider. The rules, decisions and source code live in the same Git repository, so a change in policy and its implementation can be reviewed in a single commit. For the occasional search, your usual tools will do.
+The shared documents need Git, Python and PyYAML. Observation keeps a private SQLite file under Git's local directory. The rules and the source can travel together in a commit. The observation history stays on the machine.
 
 [What we left out on purpose, and why](RULES.md#left-out-on-purpose)
 
@@ -485,11 +489,19 @@ The user spoke once. The rule for 0.8.2 stayed in force throughout. What changed
 
 Both readings pass the source checks. The quotation is impeccable.
 
+### What changed in 2.1
+
+The soldier forgot to file a report. The register still says five attempts. Out in the field, the men are making fifty. Before the general can ask who changed the number, someone has to notice that it changed.
+
+Tabulex compares the revisions it can observe. The designated session receives the flagged entries and the rest of the history together. Did the general change the limit? Did the soldier miscopy it? Did someone merely change an example? In the last case, the session closes the review. The general is spared the trouble of issuing another order.
+
+Edits that disappear between observations and research never supplied to the tool leave no entry here either.
+
 ## 10. Using Tabulex
 
 ### Set it up
 
-For **2.0.0**, use the [quick start](#quick-start). For an existing installation, follow the [upgrade and rollback procedure in a copy](REVIEW-PILOT.md). Keep your existing project intact. Running `init` or `setup` again won’t upgrade it.
+Install **2.1.0** using the [quick start](#quick-start). For an existing installation, [rehearse the upgrade and rollback](REVIEW-PILOT.md) on a copy. Run `setup --dry-run` from the new distribution first.
 
 If you need **the earlier 1.7.6 release**, run the commands below at the root of a fresh Git project. If you downloaded the 1.7.6 archive, set `dir` to the unpacked folder and run the last line.
 

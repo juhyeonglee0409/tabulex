@@ -25,9 +25,12 @@
 # SOFTWARE.
 """Tabulex: check decision records and generate docs/decisions/CURRENT.md.
 
-  python3 tabulex.py setup --lang ko     install and check a local project. Add --dry-run to preview
+  python3 tabulex.py setup --lang ko     install or update a local project with observation. Preview with --dry-run
+  python3 tabulex.py group connect DIR...   opt into one private handoff for selected projects
+  python3 tabulex.py group status           inspect the optional shared connection
+  python3 tabulex.py rollback             revert one managed upgrade and retain local observation data
   python3 scripts/tabulex.py doctor     show installation and review status without changing anything
-  python3 scripts/tabulex.py trust      prepare or record the owner's choice of this Codex session
+  python3 scripts/tabulex.py trust      prepare or record the owner's choice of this session
   python3 tabulex.py init --lang en      set up a repository; needs the template folders next to this file
   python3 tabulex.py build               regenerate CURRENT.md, and keep decisions that are not in force in inactive/
   python3 tabulex.py check               check documents and, for a bound checkout, its local ledger
@@ -67,7 +70,7 @@ try:
 except ImportError:
     sys.exit("tabulex: PyYAML is missing. Install it: python3 -m pip install PyYAML")
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 HOME = "https://github.com/juhyeonglee0409/tabulex"
 FOLDER = "docs/decisions"
 INACTIVE = "docs/decisions/inactive"  # proposals and decisions that lost their force
@@ -1286,6 +1289,8 @@ def document_report(root, config, decisions, report, base=None, exact=False, doc
     check_guides(root, config, decisions, archive, report, extra)
     if config["extended"]:
         check_extra(root, decisions, extra, report)
+    if not documents:
+        research_advisory(root.resolve(), report)
     check_status(root, config, report)
     check_state(root, config, decisions, report)
     if base:
@@ -1326,6 +1331,8 @@ def impact(root, key):
     report = Report()
     config, decisions = load(root, report)
     decisions = {**decisions, **load_extra(root, config, report)}
+    if isinstance(key, str) and R_REF.fullmatch(key):
+        return impact_research(root.resolve(), key, report, decisions)
     if key not in decisions:
         raise SystemExit(f"tabulex: no decision to read with this id: {key}")
     resting, below, queue = {}, {}, [key]
@@ -1713,7 +1720,8 @@ def source_catalog(b):
                 visit(child)
 
     for e in b["epochs"]:
-        group(dict(path=e["source"], service="Codex", thread=e["thread"]))
+        service, thread = agent_parts(e["thread"])
+        group(dict(path=e["source"], service=service, thread=thread))
     for rec in b["history"]:
         e = b["epochs"][rec["generation"] - 1]
         entries[e["source"]]["calls"].append(rec["action"]["event"])
@@ -1851,6 +1859,16 @@ def finish_transfer(root, b, args, rec):
 
 def check_gap(path, start, end, project, mark):
     """Stale backups must not silently skip later rulings in the original journal."""
+    log = actor_log(path)
+    if log["service"] != "Codex":
+        for rec in agent_actions(log, path, start, end):
+            action = rec["action"]
+            if action.get("op") == "resume" and (action.get("ticket") == mark["ticket"]
+                                                or action.get("root") == mark["root"]):
+                continue
+            insist(action.get("project") != project or action.get("op") not in ("decide", "handover", "resume"),
+                   "the source contains another project ruling")
+        return
     with path.open("rb") as f:
         f.seek(start)
         while f.tell() < end:
@@ -1879,7 +1897,7 @@ def resume_ledger(root, b, args):
     old = b["epochs"][-1]
     path = args.session.absolute() if args.session else log_file(old["source"])
     new = epoch(path, len(b["epochs"]) + 1)
-    insist(os.environ.get("CODEX_THREAD_ID") == new["thread"] == old["thread"],
+    insist(current_actor() == new["thread"] == old["thread"],
            "resume requires the same designated thread")
     pin = mark["pin"]
     insist(pin and prefix_hash(path, pin["bytes"]) == pin["sha256"],
@@ -1914,6 +1932,8 @@ def transcript(path):
     with path.open("rb") as src:
         first = unique_json(src.readline())
     require(isinstance(first, dict), "missing session header")
+    if first.get("type") == "tabulex_session":
+        return dict(actor_log(path), path=logical)
     if first.get("type") == "session_meta":
         service, thread = "Codex", first["payload"]["id"]
     else:
@@ -1954,6 +1974,8 @@ def event_content(log, raw, *, paste=False):
     row = json.loads(raw)
     if not isinstance(row, dict):
         return None
+    if log["service"].startswith("agent/"):
+        return portable_event(log, row)
     cdx = log["service"] == "Codex"
     if cdx:
         if row.get("type") != "response_item":
@@ -2375,14 +2397,196 @@ def record_map(root):
     return {p.relative_to(root).as_posix(): digest(path_guard(root, p).read_bytes()) for p in record_files(root)}
 
 
-def identify(path):
-    require(path.is_absolute() and path.is_file() and not path.is_symlink(), "need a local Codex rollout")
+# The existing Codex identity remains byte-for-byte compatible. Other identities
+# include a provider namespace even if the local identifiers happen to coincide.
+def portable_name(name):
+    require(isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", name)
+            and name not in ("codex", "claude", "agent"), "invalid adapter name")
+    return name
+
+
+def agent_key(service, value):
+    if service in ("Codex", "Claude"):
+        require(UUID_RX.fullmatch(value), "invalid session ID")
+        return value if service == "Codex" else "claude/" + value
+    require(service.startswith("agent/") and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", value),
+            "invalid adapter session ID")
+    return "agent/" + portable_name(service[6:]) + "/" + value
+
+
+def agent_parts(key):
+    if "/" not in key:
+        return "Codex", key
+    prefix, _, value = key.rpartition("/")
+    return ("Claude" if prefix == "claude" else prefix), value
+
+
+def runtime_service():
+    if os.environ.get("TABULEX_AGENT"):
+        return "agent/" + portable_name(os.environ["TABULEX_AGENT"])
+    if os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return "Claude"
+    return "Codex"
+
+
+def current_actor():
+    service = runtime_service()
+    var = {"Codex": "CODEX_THREAD_ID", "Claude": "CLAUDE_CODE_SESSION_ID"}.get(service, "TABULEX_SESSION_ID")
+    try:
+        return agent_key(service, os.environ.get(var, ""))
+    except (TypeError, ValueError):
+        return ""
+
+
+def actor_home(service):
+    if service == "Codex":
+        return Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")
+    if service == "Claude":
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()/".claude")
+    return Path(os.environ.get("TABULEX_HOME") or Path.home()/".local/share/tabulex") / portable_name(service[6:])
+
+
+def actor_log(path):
+    logical = str(path)
+    require(path.is_absolute() and path.is_file() and not path.is_symlink(), "need an absolute, local session log")
     with path.open("rb") as f:
-        r = unique_json(f.readline())
-    ident = r["payload"]["id"]
-    require(r["type"] == "session_meta" and UUID_RX.fullmatch(ident)
-            and path.name.endswith("-" + ident + ".jsonl"), "session header and file disagree")
-    return ident
+        first = unique_json(f.readline())
+    if first.get("type") == "session_meta":
+        service, thread = "Codex", first["payload"]["id"]
+        require(path.name.endswith("-"+thread+".jsonl"), "session header and file disagree")
+    elif first.get("type") == "tabulex_session":
+        fields(first, ("type","version","agent","session"))
+        require(first["version"] == 1 and path.suffix == ".jsonl", "unsupported adapter format")
+        service, thread = "agent/" + portable_name(first["agent"]), first["session"]
+    else:
+        service, thread = "Claude", first["sessionId"]
+        require(path.name.endswith(thread+".jsonl"), "session header and file disagree")
+    agent_key(service, thread)
+    return dict(path=logical, service=service, thread=thread)
+
+
+def portable_event(log, row):
+    if (row.get("session") != log["thread"] or row.get("agent") != log["service"][6:]
+            or row.get("type") not in ("user", "assistant", "tool_completed", "notice")):
+        return None
+    role, when = row["type"], row["timestamp"]
+    stamp(when)
+    if role in ("assistant", "user", "notice"):
+        fields(row, ("type","session","agent","id","timestamp","origin","text"))
+        value = row["text"]
+        if row["origin"] != {"user":"human","assistant":"assistant","notice":"host"}[role]:
+            return None
+        if not isinstance(value,str) or not value.strip() or (role=="user" and value.lstrip().startswith(NON_HUMAN)):
+            return None
+        if role != "notice":
+            return role, text_field(row["id"]), when, value
+    else:
+        fields(row, ("type","session","agent","id","timestamp","origin","status","name","input"))
+        if row["origin"] == "host" and row["status"] == "completed":
+            return "call", text_field(row["id"]), when, row
+    return None
+
+
+def human_record(log, raw):
+    """Return (address, body, blocks). A tool result or a quote cannot designate a reviewer."""
+    event = event_content(log, raw)
+    if not event or event[0] != "user":
+        return None
+    row = unique_json(raw)
+    service = log["service"]
+    if service == "Claude":
+        body = row["message"]["content"]
+        blocks = body if isinstance(body, list) else [body]
+        if isinstance(body, list) and not all(c.get("type") == "text" for c in blocks):
+            return None
+    elif service == "Codex":
+        blocks = row["payload"]["content"]
+    else:
+        blocks = [event[3]]
+    return event[1], event[3], blocks
+
+
+def agent_actions(log, path, start, end=None, grant=None):
+    """Normalize completed host actions without copying or rewriting the source log."""
+    source = None
+    pending = {}
+    with path.open("rb") as stream:
+        stream.seek(start)
+        while end is None or stream.tell() < end:
+            pos = stream.tell()
+            raw = stream.readline()
+            if not raw or not raw.endswith(b"\n"):
+                require(end is None, "invalid source boundary")
+                break
+            require(end is None or stream.tell() <= end, "invalid source boundary")
+            row = unique_json(raw)
+            require(not pos or row.get("type") not in ("tabulex_session","session_meta"), "multiple headers")
+            if log["service"] == "Claude":
+                if "sessionId" in row:
+                    require(row["sessionId"] == log["thread"], "foreign record")
+            elif pos:
+                require(row.get("agent") == log["service"][6:] and row.get("session") == log["thread"],
+                        "foreign record")
+            event = event_content(log, raw)
+            if not event:
+                continue
+            role, call, when, body = event
+            if role == "user":
+                if grant and human_record(log, raw) and call == grant:
+                    require(not source, "ambiguous user reference")
+                    source = dict(at=pos, id=grant, sha256=digest(raw))
+                continue
+            if log["service"] == "Claude":
+                if role == "call" and body.get("name") == "Bash":
+                    line = body["input"]["command"].partition("\n")[0]
+                    if line.startswith("# TABULEX "):
+                        require(call not in pending, "duplicate tool invocation")
+                        pending[call] = (pos, raw, line[10:], source)
+                    continue
+                if role != "result" or call not in pending:
+                    continue
+                pos, invocation, payload, linked = pending.pop(call)
+                if body.get("is_error", False) is not False or row.get("isApiErrorMessage"):
+                    continue
+                proof = fingerprint([digest(invocation), digest(raw)])
+            else:
+                if role != "call" or body["name"] != "tabulex" or not body["input"].startswith(MARKER.decode()):
+                    continue
+                payload = body["input"].partition("\n")[0][len(MARKER):]
+                linked, proof = source, digest(raw)
+            action = unique_json(payload)
+            require(isinstance(action, dict), "invalid action")
+            yield dict(action=action, at=pos, end=stream.tell(), timestamp=when,
+                       call=text_field(call), hash=proof, grant=linked)
+
+
+def adapter_user(log, path):
+    last = None
+    with path.open("rb") as stream:
+        while True:
+            pos = stream.tell()
+            raw = stream.readline()
+            if not raw:
+                break
+            need(raw.endswith(b"\n"), "Incomplete session record.")
+            row = unique_json(raw)
+            if row.get("type") != "user":
+                continue
+            if log["service"] == "Claude":
+                content = row.get("message", {}).get("content")
+                if isinstance(content, list) and content and all(x.get("type") == "tool_result" for x in content):
+                    continue
+            last = None
+            human = human_record(log, raw)
+            if human and not human[1].lstrip().startswith(("<", "# Files ")):
+                last = (dict(id=text_field(human[0]), at=pos, sha256=digest(raw)), human[1], human[2])
+    need(last, "Require the latest direct owner message.")
+    return last
+
+
+def identify(path):
+    log = actor_log(path)
+    return agent_key(log["service"], log["thread"])
 
 
 def user_evidence(p):
@@ -2393,6 +2597,12 @@ def user_evidence(p):
 def read_action(path, name, start, grant=None):
     """Read only native, top-level completed tool calls, never quoted markers in prose or output."""
     require(EVENT_RX.fullmatch(name), "invalid event ID")
+    log = actor_log(path)
+    if log["service"] != "Codex":
+        matches = [r for r in agent_actions(log, path, start, grant=grant) if r["action"].get("event") == name]
+        require(len(matches) == 1 and (not grant or matches[0]["grant"]),
+                "missing or ambiguous completed action or preceding designation")
+        return matches[0]
     result = None
     source = None
     with path.open("rb") as f:
@@ -2489,7 +2699,7 @@ def bind_project(root, args, *, chosen=None):
     require(EVENT_RX.fullmatch(args.project), "invalid project ID")
     path = args.session.absolute()
     e = epoch(path, 1)
-    require(os.environ.get("CODEX_THREAD_ID") == e["thread"], "initial binding must run in its designated thread")
+    require(current_actor() == e["thread"], "initial binding must run in its designated thread")
     e["start"] = e["cursor"] = 0
     b = {"root": str(root), "format": 1, "project": args.project, "epochs": [e], "history": [],
          "legacy": record_map(root), "applied": {}, "queue": {}, "drafts": {}, "batches": {}, "rows": {}}
@@ -3635,6 +3845,13 @@ def receipt_check(b, name):
     require(rec, "unknown event")
     path = log_file(b["epochs"][rec["generation"] - 1]["source"])
     require(identify(path) == rec["thread"], "source no longer matches the designated session")
+    if agent_parts(rec["thread"])[0] != "Codex":
+        grant = rec.get("grant")
+        start = grant["at"] if grant else rec["at"]
+        original, = list(agent_actions(actor_log(path), path, start, rec["end"], grant["id"] if grant else None))
+        require(all(original[k] == rec[k] for k in original), "original action or owner message changed")
+        return {"verified": True, "event": name, "time": rec["timestamp"], "generation": rec["generation"],
+                "operation": rec["action"]["op"], "native_call_sha256": rec["hash"], "user_designation": bool(grant)}
     with path.open("rb") as f:
         f.seek(rec["at"])
         raw = f.readline()
@@ -3991,7 +4208,8 @@ def ledger_command(root, b, config, args):
                              "action": r["action"]} for r in b["history"]
                             if "inherit" in r["action"] or "authority" in r["action"]]}
     if cmd == "handoff":
-        return private_handoff(root, b) if args.private else handoff_summary(root, b)
+        view = private_handoff(root, b) if args.private else handoff_summary(root, b)
+        return with_observations(root, view, args.private)
     if cmd == "lineage":
         check_projection(root, b)
         data = unique_json(sys.stdin.read())
@@ -4147,7 +4365,7 @@ def setup_plan(root, args):
     return before, after
 
 
-def install_plan(root, before, after):
+def install_plan(root, before, after, activate=None):
     """On a handled failure undo our own additions only. Do not overwrite a concurrent edit."""
     applied, created = [], []
     try:
@@ -4180,6 +4398,8 @@ def install_plan(root, before, after):
                 sync_directory(target.parent)
         report = check(root, documents=True)
         need(not report.errors, "Check local settings and references, then retry setup.")
+        if activate:
+            activate()
         return report
     except BaseException:
         for key, ino in reversed(applied):
@@ -4202,27 +4422,377 @@ def install_plan(root, before, after):
         raise
 
 
-def setup_project(root, args):
-    import fcntl
-    fd = os.open(root, os.O_RDONLY)
+# Local observation is installed with setup. No global settings or credentials.
+BASE_MIT_SHA = "753267056c511b4a9481f9b5bc031e46a1033df35b544ace4c4e20d01846b66b"
+LOCAL_WATCH = ".git/tabulex-observer-v1"
+CLIENT_FILES = {"codex": ".codex/hooks.json", "claude": ".claude/settings.local.json"}
+TARGET_SCRIPT = "scripts/tabulex.py"
+
+
+def regular_local(root, rel):
+    target = path_guard(root, root / rel)
+    need(not target.exists() or (target.is_file() and target.stat().st_nlink == 1),
+         "Expected one regular local file.")
+    return target
+
+
+def client_settings(root, service, build):
+    import shlex
+    python = str(Path(sys.executable).absolute())
+    library = str(Path(yaml.__file__).resolve().parents[1])
+    need(all(c.isprintable() for c in python + library), "Use a regular installation path.")
+    events = [e for e in OBS_HOOKS if service == "codex" or e != "Interrupt"]
+    # Avoid copying the private checkout path into project settings.
+    # A hook may start in a subdirectory. Never select an arbitrary local
+    # runner by name or accept checkout paths supplied in hook input.
+    client = ("import os,sys,hashlib,runpy;from pathlib import Path;"
+              "h=lambda b:hashlib.sha256(b).hexdigest();p=Path.cwd().resolve();"
+              "r=next((x for x in (p,*p.parents) if h(os.fsencode(x))==sys.argv[1]),None);"
+              "r or sys.exit(1);f=r/'.git/tabulex-observer-v1/runner.py';"
+              "(f.resolve()==f and h(f.read_bytes())==sys.argv[2]) or sys.exit(1);"
+              "sys.path.insert(0,sys.argv[3]);sys.argv=[str(f),'observe',sys.argv[4],'--root',str(r)];"
+              "runpy.run_path(str(f),run_name='__main__')")
+    cmd = shlex.join([python, "-I", "-B", "-c", client, digest(os.fsencode(root)),
+                      build, library, service])
+    settings = {"hooks": {e: [{"hooks": [{"type":"command", "command": cmd}]}] for e in events}}
+    return (canonical(settings) + "\n").encode()
+
+
+def watch_plan(root):
+    """Only a standalone checkout with a private Git directory can own the runner."""
+    import shlex
+    out, files = {}, {}
+    gd = root / ".git"
+    if (not gd.is_dir() or gd.is_symlink() or (gd / "commondir").exists() or
+            Path(os.fsdecode(obs_git(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n"))) != gd):
+        return {"local": "unavailable"}, files
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        config = installation(root)
+        import sqlite3
+        obs_git(root, "rev-parse", "--show-object-format")
+    except (ImportError, subprocess.CalledProcessError):
+        return {"local": "unavailable"}, files
+    folder = path_guard(root, root / LOCAL_WATCH)
+    if folder.exists():
+        return watch_report(root), files
+    # Use an immutable copy outside the working tree, never the script on a newly checked-out branch.
+    runner = folder / "runner.py"
+    paths = [str(Path(sys.executable).absolute()), str(Path(yaml.__file__).resolve().parents[1]),
+             str(runner), str(root)]
+    need(not any('\n' in x or '\r' in x for x in paths), "Newlines in installation paths are unsupported.")
+    python, library, code, checkout = paths
+    bootstrap = ("import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
+                 "sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name='__main__')")
+    def command(service):
+        return shlex.join([python, "-I", "-B", "-c", bootstrap, library, code, "observe",
+                           service, "--root", checkout])
+    out["local"] = "enabled"
+    hook = ".git/hooks/post-commit"
+    if (git(root, "config", "--get", "core.hooksPath").returncode != 1
+            or (gd / "hooks").is_symlink() or (gd / "hooks").exists() and not (gd / "hooks").is_dir()
+            or (root / hook).exists() or (root / hook).is_symlink()):
+        out["git"] = "existing-hook-preserved"
+    else:
+        out["git"] = "installed"
+        files[hook] = ("#!/bin/sh\numask 077\n[ \"$(pwd -P)\" = " + shlex.quote(checkout) +
+                       " ] || exit 1\nexec " + command("git") + "\n").encode()
+    for service, rel in CLIENT_FILES.items():
+        dest = root / rel
+        if (not dest.parent.exists() and not (Path.home() / dest.parent.name).is_dir()
+                and not (service == "claude" and os.environ.get("CLAUDE_CONFIG_DIR")
+                         and Path(os.environ["CLAUDE_CONFIG_DIR"]).is_dir())):
+            out[service] = "not-detected"
+            continue
+        if (dest.parent.is_symlink() or (dest.parent.exists() and not dest.parent.is_dir())
+                or dest.exists() or dest.is_symlink() or obs_git(root, "ls-files", "--", rel)):
+            out[service] = "existing-settings-preserved"
+            continue
+        files[rel] = client_settings(root, service, digest(Path(__file__).read_bytes()))
+        out[service] = "configured-unverified"
+    return out, files
+
+
+def watch_report(root, expected=None):
+    folder = root / LOCAL_WATCH
+    if not (root / ".git").is_dir() or (root / ".git").is_symlink():
+        return {"local":"unavailable"}
+    if not folder.exists():
+        return {"local":"absent"}
+    try:
+        protected(folder)
+        meta = regular_local(root, LOCAL_WATCH + "/install.json")
+        protected(meta)
+        state = unique_json(meta.read_text(encoding="utf-8"))
+        expected = expected or digest(Path(__file__).read_bytes())
+        if (state["root"] != digest(os.fsencode(root)) or state["version"] != expected
+                or digest(regular_local(root, LOCAL_WATCH+"/runner.py").read_bytes()) != expected):
+            return {"local":"different-installation"}
+        result = dict(state["connections"])
+        for service, rel in dict(CLIENT_FILES, git=".git/hooks/post-commit").items():
+            if rel in state["files"]:
+                f = regular_local(root, rel)
+                if not f.exists() or digest(f.read_bytes()) != state["files"][rel] or (
+                        service=="git" and (not os.access(f,os.X_OK) or
+                        git(root,"config","--get","core.hooksPath").returncode!=1)) or (
+                        service!="git" and (obs_git(root,"ls-files","--",rel) or
+                        git(root,"check-ignore","-q","--",rel).returncode!=0)):
+                    result[service] = "changed"
+        db = obs_db(root,False)
+        try:
+            if not lab_enabled(db) or db.execute("PRAGMA quick_check").fetchone()!=("ok",):
+                result["local"]="unavailable"
+        finally:
+            db.close()
+        return result
+    except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError, ImportError):
+        return {"local":"unavailable"}
+    except Exception:
+        return {"local":"unavailable"}
+
+
+def change_file(path, before, after, mode):
+    """Change a known regular file only, keeping its original permissions."""
+    need(not path.is_symlink() and path.is_file() and path.stat().st_nlink==1
+         and path.read_bytes()==before, "File changed during setup.")
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as tmp:
+        tmp.write(after)
+        tmp.flush()
+        os.fchmod(tmp.fileno(),mode)
+        os.fsync(tmp.fileno())
+    try:
+        need(not path.is_symlink() and path.stat().st_nlink==1 and path.read_bytes()==before,
+             "File changed during setup.")
+        os.replace(tmp.name,path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def wire_local(root, plan, old=None):
+    """Prepare an observer before publishing connections. Restore owned files on handled failure."""
+    status, files = plan
+    target = regular_local(root,TARGET_SCRIPT)
+    src = Path(__file__).read_bytes()
+    folder = root / LOCAL_WATCH
+    added, made = [], []
+    def publish(rel, raw, mode=0o600):
+        path = regular_local(root, rel)
+        if not path.parent.exists():
+            path.parent.mkdir(mode=0o700)
+            made.append(path.parent)
+        install_private(path,raw)
+        added.append((path,raw))
+        path.chmod(mode)
+    exclude = None
+    db_created = False
+    swapped = False
+    try:
+        if old is not None:
+            original, mode = old
+            need(status.get("local")=="enabled" and not folder.exists(),
+                 "Updating requires a free local recovery directory.")
+            change_file(target,original,src,mode)
+            swapped=True
+        if status.get("local")!="enabled" or folder.exists():
+            return status
+        folder.mkdir(mode=0o700)
+        made.append(folder)
+        publish(LOCAL_WATCH+"/runner.py",src)
+        record = dict(root=digest(os.fsencode(root)),version=digest(src),connections=status,
+                      files={k:digest(v) for k,v in files.items()},previous=None)
+        if swapped:
+            publish(LOCAL_WATCH+"/previous.py",original)
+            record.update(previous=digest(original),mode=mode)
+        ignored = ["/"+k for k in CLIENT_FILES.values() if k in files]
+        if ignored:
+            path=regular_local(root,".git/info/exclude")
+            prior=path.read_bytes() if path.exists() else None
+            suffix=("\n# Tabulex local client files\n"+"\n".join(ignored)+"\n").encode()
+            record["exclude"] = digest(prior) if prior is not None else None
+            if prior is not None:
+                change_file(path,prior,prior+suffix,path.stat().st_mode & 0o777)
+                exclude=(path,prior,suffix)
+            else:
+                publish(".git/info/exclude",suffix)
+            for name in ignored:
+                need(git(root,"check-ignore","-q","--",name[1:]).returncode==0,
+                     "Local client settings must remain untracked.")
+        db_created=True
+        db=obs_db(root,True)
+        try:
+            obs_scan(root, db, "init",True)
+            enable_review(db,root)
+            db.commit()
+        finally:
+            db.close()
+        publish(LOCAL_WATCH+"/install.json",(canonical(record)+"\n").encode())
+        for rel,raw in files.items():
+            publish(rel,raw,0o700 if rel.startswith(".git/") else 0o600)
+        need(watch_report(root)==status,"Local installation did not verify.")
+        return status
+    except BaseException:
+        for p,raw in reversed(added):
+            if not p.is_symlink() and p.is_file() and p.stat().st_nlink==1 and p.read_bytes()==raw:
+                p.unlink()
+        if exclude:
+            path,prior,suffix=exclude
+            if path.read_bytes()==prior+suffix:
+                change_file(path,prior+suffix,prior,path.stat().st_mode & 0o777)
+        if db_created:
+            for name in ("events.db","events.db-journal"):
+                p=folder/name
+                if p.is_file() and not p.is_symlink() and p.stat().st_nlink==1:
+                    p.unlink()
+        for d in reversed(made):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+        if swapped and target.read_bytes()==src:
+            change_file(target,src,original,mode)
+        raise
+
+
+# Only exact builds with compatible stores belong here. A future publisher adds
+# this release's digest to the next build, never a local project's replacement.
+PREVIOUS_OBSERVERS = {
+    "201e4e80a7aae80a31b5335c86d3d26a9a7bf39e73da1aa3a2eb46906c5df4f8": "2.1.0-rc.1",
+    "abea67ffeb4a34f2876520fac05dac812be1e9ffaffa3dc8caaf8e0f27d3b18e": "2.1.0-rc.2",
+    "1654214918fe530964068e2d459368da879f51a961c63d9290f632af4a3baff6": "2.1.0-rc.3",
+}
+
+
+def managed_change(root, args, before, after, restoring=False):
+    """Exchange the checked executable, runner and attached local hooks as one repairable step."""
+    old, new = digest(before), digest(after)
+    folder = path_guard(root, root/LOCAL_WATCH)
+    protected(folder)
+    meta = regular_local(root, LOCAL_WATCH+"/install.json")
+    raw = meta.read_bytes()
+    state = unique_json(raw)
+    allowed = set(CLIENT_FILES.values()) | {".git/hooks/post-commit"}
+    report = watch_report(root, old)
+    need(report.get("local") == "enabled" and report == state["connections"]
+         and set(state["files"]) <= allowed and "changed" not in report.values(),
+         "Check the installed runner, observation store and managed connections.")
+    target = regular_local(root, TARGET_SCRIPT)
+    runner = regular_local(root, LOCAL_WATCH+"/runner.py")
+    protected(runner)
+    need(target.read_bytes() == before == runner.read_bytes(), "Check the installed version.")
+    keep = folder/("update-"+(old if restoring else new))
+    replacement = dict(state, version=new, files=dict(state["files"]))
+    updates = [(target, before, after), (runner, before, after)]
+    legacy = PREVIOUS_OBSERVERS.get(new if restoring else old) == "2.1.0-rc.1"
+    saved = {}
+    for service, rel in CLIENT_FILES.items():
+        if rel in state["files"]:
+            f = regular_local(root, rel)
+            b = f.read_bytes()
+            need(digest(b) == state["files"][rel], "Check the managed connection.")
+            if legacy and restoring:
+                updated = group_file(keep, service+".before")
+            elif legacy:
+                saved[service+".before"] = b
+                updated = client_settings(root, service, new)
+            else:
+                need(old.encode() in b, "Check the managed hook pin.")
+                updated = b.replace(old.encode(), new.encode())
+            updates.append((f,b,updated))
+            replacement["files"][rel] = digest(updated)
+    if restoring:
+        previous = group_file(keep, "install.json")
+        expected = unique_json(previous)
+        replacement.pop("revert", None)
+        if "revert" in expected:
+            replacement["revert"] = expected["revert"]
+        need(expected == replacement and state.get("revert") == [new, digest(previous)],
+             "The previous connection set no longer matches.")
+        newmeta = previous
+    else:
+        replacement["revert"] = [old, digest(raw)]
+        newmeta = (canonical(replacement)+"\n").encode()
+    updates.append((meta, raw, newmeta))
+    if not restoring and (keep.is_symlink() or keep.exists()):
+        protected(keep)
+        need(group_file(keep, "previous.py") == before and group_file(keep, "install.json") == raw
+             and all(group_file(keep, name) == buf for name, buf in saved.items()),
+             "A different rollback copy already exists. Check it first.")
+    if args.dry_run:
+        return report
+    if not restoring and not keep.exists():
+        keep.mkdir(mode=0o700)
+        install_private(keep/"previous.py", before)
+        install_private(keep/"install.json", raw)
+        for name, buf in saved.items():
+            install_private(keep/name, buf)
+    done = []
+    try:
+        for f, previous, changed in updates:
+            mode = f.stat().st_mode & 0o777
+            change_file(f, previous, changed, mode)
+            done.append((f, previous, changed, mode))
+        need(watch_report(root, new) == report, "Check the updated connection set.")
+    except BaseException:
+        for f, previous, changed, mode in reversed(done):
+            change_file(f, changed, previous, mode)
+        raise
+    return report
+
+
+def managed_upgrade(root, args, prior):
+    config = load_config(root)
+    need(root == Path(git(root,"rev-parse","--show-toplevel").stdout.rstrip("\n")).resolve()
+         and valid_notice(root/"scripts/TABULEX-LICENSE.txt") and (not args.extended or config["extended"])
+         and (not args.phrase or "initial-appointment" in config), "Check this installation and its MIT notice.")
+    document_paths(root)
+    result = setup_status(root, config)
+    need(result["state"] != "no_local_ledger", "Restore the existing ledger before updating.")
+    report = managed_change(root, args, prior, Path(__file__).read_bytes())
+    return dict(result, connections=report, preview=args.dry_run, update_from=PREVIOUS_OBSERVERS[digest(prior)],
+                next_step="Check app approvals and reconnect any shared group once its projects use this build.")
+
+
+def integrated_setup(root,args):
+    import fcntl
+    fd=os.open(root,os.O_RDONLY)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        script=regular_local(root,TARGET_SCRIPT)
+        prior=script.read_bytes() if script.exists() else None
+        if prior and digest(prior) in PREVIOUS_OBSERVERS:
+            return managed_upgrade(root, args, prior)
+        upgrade=prior is not None and digest(prior)==BASE_MIT_SHA
+        if upgrade:
+            need(root==Path(git(root,"rev-parse","--show-toplevel").stdout.rstrip("\n")).resolve()
+                 and valid_notice(root/"scripts/TABULEX-LICENSE.txt"),"Check the installed project and MIT notice.")
+            document_paths(root)
+            config=load_config(root)
+        else:
+            config=installation(root)
+        plan=watch_plan(root)
+        result=dict(connections=plan[0])
         if config is not None:
             need((not args.extended or config["extended"]) and (not args.phrase or "initial-appointment" in config),
                  "Setup will not change existing settings.")
-            return setup_status(root, config)
-        before, after = setup_plan(root, args)
-        ko = args.lang == "ko"
+            result.update(setup_status(root,config))
+            if upgrade:
+                need(result["state"]!="no_local_ledger","Restore the existing review history before updating.")
+                need(plan[0].get("local")=="enabled" and not (root/LOCAL_WATCH).exists(),
+                     "Updating requires a free local recovery directory.")
+                result["update_from"]="2.0.0"
+            if args.dry_run:
+                result["preview"]=True
+            else:
+                wire_local(root,plan,(prior,script.stat().st_mode & 0o777) if upgrade else None)
+            return result
+        before,after=setup_plan(root,args)
+        ko=args.lang=="ko"
         if args.dry_run:
-            return {"state": "preview", "phrase_required": True,
-                    "create": sorted(after.keys() - before.keys()),
-                    "append": sorted(k for k in before if before[k] != after[k]), "bound": False,
-                    "next": "미리보기예요. 실제 설치는 --dry-run을 빼고 실행해요." if ko else
-                    "Preview only. Remove --dry-run to install."}
-        report = install_plan(root, before, after)
-        return dict(state="installed", bound=False, language=args.lang, warnings=len(report.warnings),
-                    **initial_options(root, ko, required=True))
+            return dict(result,state="preview",phrase_required=True,bound=False,
+                        create=sorted(set(after)-set(before) | {x for x in plan[1] if x in CLIENT_FILES.values()}),
+                        append=sorted(k for k in before if before[k]!=after[k]),
+                        next="미리보기예요." if ko else "Preview only.")
+        report=install_plan(root,before,after,activate=lambda:wire_local(root,plan))
+        return dict(result,state="installed",bound=False,language=args.lang,warnings=len(report.warnings),
+                    **initial_options(root,ko,required=True))
     finally:
         os.close(fd)
 
@@ -4230,12 +4800,12 @@ def setup_project(root, args):
 def initial_options(root, ko, required):
     if ko:
         message = "문서 검사를 쓸 수 있어요. 지정 전에 docs/STATUS.md와 docs/decisions/config.yml을 확인해요. "
-        message += ("원하면 선택한 Codex 대화에 아래 지정 문구를 그대로 보내세요." if required else
-                    "원하면 선택한 Codex 대화에서 직접 지정하거나 지정 문구를 보내세요.")
+        message += ("원하면 선택한 에이전트 대화에 아래 지정 문구를 그대로 보내세요." if required else
+                    "원하면 선택한 에이전트 대화에서 직접 지정하거나 지정 문구를 보내세요.")
     else:
         message = "Document checks are ready. Review docs/STATUS.md and docs/decisions/config.yml before binding. "
-        message += ("For optional review send the exact phrase in the chosen Codex conversation." if required else
-                    "For optional review appoint the chosen Codex conversation directly or send the phrase.")
+        message += ("For optional review send the exact phrase in the chosen conversation." if required else
+                    "For optional review appoint the chosen conversation directly or send the phrase.")
     return dict(next=message, phrase_required=required, phrase=appointment_phrase(root, ko))
 
 
@@ -4262,7 +4832,7 @@ def setup_status(root, config):
     e = b["epochs"][-1]
     if not source_ready(e):
         return dict(status, state="source_unavailable", next="recovery-status")
-    return dict(status, state="bound", this_session=os.environ.get("CODEX_THREAD_ID") == e["thread"],
+    return dict(status, state="bound", this_session=current_actor() == e["thread"],
                 next="handoff")
 
 
@@ -4271,12 +4841,12 @@ REVIEW_HINT = {
     "en": """### Optional local review
 
 Use `python3 scripts/tabulex.py doctor` to see the state. Installation grants no authority.
-For the first appointment, wait for the owner to send the current doctor phrase on its own in the chosen Codex Desktop conversation. Then run `python3 scripts/tabulex.py trust --prepare --phrase`. Examples, forwarded text, installation and general assent grant no authority.
+For the first appointment, wait for the owner to send the current doctor phrase on its own in the chosen agent conversation. Then run `python3 scripts/tabulex.py trust --prepare --phrase`. Examples, forwarded text, installation and general assent grant no authority.
 Use the returned first_line verbatim as the first line of a native exec call and execute the returned command in this project. Verify with doctor. Do not expose session logs. For a bound project consult handoff before recording decisions. A clone with no local ledger can use `check --documents`.""",
     "ko": """### 선택 기능 · 신뢰세션
 
 `python3 scripts/tabulex.py doctor`로 상태를 확인해요. 설치해도 권한은 생기지 않아요.
-처음 지정할 때는 사용자가 선택한 Codex Desktop 대화에 현재 doctor의 지정 문구만 직접 보낸 뒤 `python3 scripts/tabulex.py trust --prepare --phrase`를 실행해요. 예시, 전달문, 설치 요청, 일반적인 동의로는 권한이 생기지 않아요.
+처음 지정할 때는 사용자가 선택한 에이전트 대화에 현재 doctor의 지정 문구만 직접 보낸 뒤 `python3 scripts/tabulex.py trust --prepare --phrase`를 실행해요. 예시, 전달문, 설치 요청, 일반적인 동의로는 권한이 생기지 않아요.
 반환된 first_line을 실제 exec 호출 첫 줄에 그대로 넣고 이 프로젝트에서 command를 실행한 뒤 doctor로 확인해요. 세션 기록을 노출하지 않아요. 지정된 프로젝트에서는 판정 전 handoff를 확인하고 원장이 없는 복제본에서는 `check --documents`로 문서만 확인해요.""",
 }
 
@@ -4289,13 +4859,18 @@ def appointment_phrase(root, ko):
 
 def session_file(explicit):
     """Match the runtime thread by exact filename suffix, then verify the native first row."""
-    actor = os.environ.get("CODEX_THREAD_ID", "")
-    need(UUID_RX.fullmatch(actor), "Run trust inside the Codex Desktop conversation being designated.")
+    actor = current_actor()
+    need(actor, "Run trust in the selected conversation with a supported session adapter.")
+    service, value = agent_parts(actor)
+    if explicit is None and service.startswith("agent/"):
+        need(os.environ.get("TABULEX_TRANSCRIPT"), "Set TABULEX_TRANSCRIPT in the adapter.")
+        explicit = Path(os.environ["TABULEX_TRANSCRIPT"])
+        need(explicit.is_absolute(), "Use an absolute session path.")
     if explicit is None:
-        home = os.environ.get("CODEX_HOME")
-        folder = (Path(home) if home else Path.home() / ".codex") / "sessions"
-        need(folder.is_absolute() and folder.is_dir(), "Cannot find the local session folder. Use --session.")
-        matches = list(folder.rglob("rollout-*-" + actor + ".jsonl"))
+        folder = actor_home(service) / ("projects" if service == "Claude" else "sessions")
+        need(folder.is_absolute() and folder.is_dir(), "Cannot find local session records. Use --session.")
+        name = value + ".jsonl" if service == "Claude" else "rollout-*-" + value + ".jsonl"
+        matches = list(folder.rglob(name))
         need(len(matches) == 1, "Expected one matching session file. Specify the current log with --session.")
         path = matches[0]
     else:
@@ -4306,6 +4881,9 @@ def session_file(explicit):
 
 def latest_user(path):
     """Take the last native user row only. Never search backwards for a more convenient answer."""
+    log = actor_log(path)
+    if log["service"] != "Codex":
+        return adapter_user(log, path)
     # Start near the end of a potentially very large log. Widen only for a long turn.
     with path.open("rb") as stream:
         end = stream.seek(0, os.SEEK_END)
@@ -4371,9 +4949,10 @@ def prepare_choice(root, config, args, grant, message, blocks):
     event = "bind-" + os.urandom(12).hex()
     project = "project-" + event[5:]
     b = dict(root=str(root), project=project, config=digest(binding_bytes(root, project)), legacy=record_map(root))
-    proof = appointment_proof(b, os.environ["CODEX_THREAD_ID"], grant, event, choice)
+    proof = appointment_proof(b, current_actor(), grant, event, choice)
     action = dict(op="bind", event=event, project=project, choice=choice, proof=proof)
-    return {"bound": False, "first_line": MARKER.decode() + canonical(action),
+    marker = "# TABULEX " if runtime_service() == "Claude" else MARKER.decode()
+    return {"bound": False, "first_line": marker + canonical(action),
             "command": "python3 scripts/tabulex.py trust --event " + event,
             "event": event, "method": choice, "user_meaning_checked": False}
 
@@ -4404,7 +4983,7 @@ def appoint_locked(root, args):
         if not args.prepare and folder.exists():
             b = trusted_check(root, config)
             need(not read_only(b) and len(b["epochs"]) == 1 and b["history"][0]["action"]["event"] == args.event
-                 and "proof" in b["history"][0]["action"] and os.environ.get("CODEX_THREAD_ID") == b["epochs"][0]["thread"],
+                 and "proof" in b["history"][0]["action"] and current_actor() == b["epochs"][0]["thread"],
                  "A session is already designated. Consult doctor.")
             return {"bound": True, "project": b["project"], "generation": 1, "already_applied": True}
         raise SetupError("This project is already bound. Use doctor, handover or the original backup.")
@@ -4441,11 +5020,14 @@ def appoint(root, args):
     finally:
         os.close(fd)
 
-ONBOARD = ("setup", "doctor", "trust")
+ONBOARD = ("setup", "doctor", "trust", "rollback")
 
 
 def onboard(parser, args):
+    import sqlite3
     allowed = {"--root"}
+    if args.command == "rollback":
+        allowed.add("--dry-run")
     if args.command == "setup":
         allowed.update(("--lang", "--extended", "--dry-run", "--phrase"))
     if args.command == "trust":
@@ -4456,23 +5038,1547 @@ def onboard(parser, args):
     try:
         root = args.root.resolve(strict=True)
         if args.command == "setup":
-            result = setup_project(root, args)
+            result = integrated_setup(root, args)
+        elif args.command == "rollback":
+            result = rollback_project(root, args)
         elif args.command == "doctor":
-            result = setup_status(root, installation(root))
+            result = dict(setup_status(root, installation(root)), connections=watch_report(root))
+            result["delivery"] = delivery_status(root, result, result["connections"])
         else:
             result = appoint(root, args)
+        if (args.command == "setup" and not args.dry_run) or (args.command == "trust" and not args.prepare):
+            group_offer(root, result, True)
         print(canonical(result))
         return 0
     except SetupError as error:
         print("BLOCK  " + str(error), file=sys.stderr)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, OSError, yaml.YAMLError,
-            AttributeError, RecursionError, SystemExit):
+            AttributeError, RecursionError, SystemExit, subprocess.CalledProcessError, sqlite3.Error):
         print("BLOCK  Check Git, file permissions, project settings and local review history. "
               "Keep existing files. Use check --documents to inspect the shared files.", file=sys.stderr)
     return 1
 
 
+# Local observation cannot approve a decision.
+OBS_BUILD = VERSION
+OBS_HOOKS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PreCompact",
+             "Stop", "Interrupt", "SessionEnd")
+
+
+def obs_git(root, *args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args],
+                          env=env, check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE).stdout
+
+
+def obs_db(root, new):
+    """Activate only in an explicitly initialized, local Git checkout. One DB per worktree."""
+    import sqlite3
+    top = Path(os.fsdecode(obs_git(root, "rev-parse", "--show-toplevel").rstrip(b"\n")))
+    require(root == top and (root / FOLDER / "config.yml").is_file(), "not a Tabulex root")
+    gd = Path(os.fsdecode(obs_git(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+    folder = gd / "tabulex-observer-v1"
+    db = folder / "events.db"
+    if new:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    protected(folder)
+    if new:
+        fd = os.open(db, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+        os.close(fd)
+    protected(db)
+    require(db.is_file() and db.stat().st_nlink == 1, "invalid event store")
+    conn = sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, timeout=8)
+    try:
+        conn.execute("PRAGMA trusted_schema=OFF")
+        conn.execute("BEGIN IMMEDIATE")
+        if new:
+            for sql in (
+                "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                "CREATE TABLE files(pathhash TEXT PRIMARY KEY, stamp TEXT NOT NULL, category TEXT NOT NULL)",
+                "CREATE TABLE events(seq INTEGER PRIMARY KEY, id TEXT UNIQUE, channel TEXT, kind TEXT, offset INTEGER)",
+                "CREATE TABLE deltas(seq INTEGER, pathhash TEXT, old TEXT, new TEXT, groupname TEXT, PRIMARY KEY(seq,pathhash))",
+                "CREATE TABLE cursors(id TEXT PRIMARY KEY, pos INTEGER, anchor TEXT, start INTEGER)",
+            ):
+                conn.execute(sql)
+            conn.execute("INSERT INTO meta VALUES ('root',?)", (digest(os.fsencode(root)),))
+            conn.execute("INSERT INTO meta VALUES ('nonce',?)", (os.urandom(24).hex(),))
+        require(conn.execute("SELECT value FROM meta WHERE key='root'").fetchone() ==
+                (digest(os.fsencode(root)),), "unrelated observer")
+        return conn
+    except BaseException:
+        conn.close()
+        raise
+
+
+def obs_id(db, *fields):
+    nonce = db.execute("SELECT value FROM meta WHERE key='nonce'").fetchone()[0]
+    return fingerprint([nonce, *fields])
+
+
+def obs_event(db, channel, kind, *parts, pos=None):
+    db.execute("INSERT OR IGNORE INTO events(id,channel,kind,offset) VALUES (?,?,?,?)",
+               (obs_id(db, channel, kind, *parts), channel, kind, pos))
+
+
+def obs_group(path):
+    if re.fullmatch(rb"docs/decisions/(?:inactive/)?DL_[^/]+[.]md", path):
+        return "decision-file"
+    if path.startswith((b"docs/decisions/", b"docs/research/", b"docs/evidence/")) or path == b"docs/STATUS.md":
+        return "record"
+    if path.endswith((b".md", b".rst", b".txt")):
+        return "other-doc"
+    return "work"
+
+
+def obs_snapshot(root, db):
+    """Use Git blob identities for clean files. Do not follow symlinks into private data."""
+    import stat
+    indexed = {}
+    for line in obs_git(root, "ls-files", "--stage", "-z").split(b"\0"):
+        if not line:
+            continue
+        meta, key = line.split(b"\t", 1)
+        mode, oid, stage = meta.decode("ascii").split()
+        require(stage == "0", "unmerged paths")
+        indexed[key] = mode + ":" + oid
+    algorithm = obs_git(root, "rev-parse", "--show-object-format").strip().decode("ascii")
+    require(algorithm in ("sha1", "sha256"), "unsupported Git object format")
+    dirty = obs_git(root, "ls-files", "-m", "-d", "-o", "--exclude-standard", "-z")
+    for key in set(dirty.split(b"\0")) - {b""}:
+        path = root / os.fsdecode(key)
+        if not path.parent.is_relative_to(root) or path.parent.resolve() != path.parent:
+            raise ValueError("changed parent")
+        try:
+            st = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            indexed.pop(key, None)
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            buf = os.fsencode(os.readlink(path))
+            h = hashlib.new(algorithm, b"blob %d\0" % len(buf) + buf)
+            mode = "120000"
+        elif stat.S_ISREG(st.st_mode):
+            h = hashlib.new(algorithm, b"blob %d\0" % st.st_size)
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    h.update(chunk)
+            after = path.lstat()
+            require((st.st_ino, st.st_mtime_ns, st.st_size) ==
+                    (after.st_ino, after.st_mtime_ns, after.st_size), "concurrent write")
+            mode = "100755" if st.st_mode & 0o111 else "100644"
+        else:
+            raise ValueError("unsupported dirty path")
+        indexed[key] = mode + ":" + h.hexdigest()
+    salt = db.execute("SELECT value FROM meta WHERE key='nonce'").fetchone()[0].encode()
+    return {digest(salt + key): (stamp, obs_group(key)) for key, stamp in indexed.items()}
+
+
+def obs_scan(root, db, trigger, initial=False):
+    snap = obs_snapshot(root, db)
+    previous = dict(db.execute("SELECT pathhash,stamp FROM files"))
+    delta = [(key, previous.get(key), snap.get(key, (None,))[0]) for key in sorted(snap.keys() | previous.keys())
+             if previous.get(key) != snap.get(key, (None,))[0]]
+    if not initial and delta:
+        groups = dict(db.execute("SELECT pathhash,category FROM files"))
+        gen = db.execute("SELECT count(*) FROM events WHERE kind='snapshot'").fetchone()[0]
+        obs_event(db, trigger, "snapshot", gen, delta)
+        seq = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+        rows = [(seq, key, old, new, snap[key][1] if key in snap else groups[key])
+                for key, old, new in delta]
+        db.executemany("INSERT INTO deltas VALUES (?,?,?,?,?)", rows)
+    db.executemany("DELETE FROM files WHERE pathhash=?", [(k,) for k, _, n in delta if n is None])
+    db.executemany("INSERT OR REPLACE INTO files VALUES (?,?,?)",
+                   [(k, n, snap[k][1]) for k, _, n in delta if n is not None])
+    if not initial and lab_enabled(db):
+        review_scan(root, db, delta, seq if delta else None)
+    return 0 if initial else len(delta)
+
+
+def obs_hook(db, service, payload, root):
+    """Record only event addresses. A prompt-like event is never evidence of authorship."""
+    event = payload["hook_event_name"]
+    require(event in OBS_HOOKS, "unknown hook")
+    session = text_field(payload["session_id"])
+    cwd = Path(text_field(payload["cwd"]))
+    require(cwd.is_absolute() and cwd.resolve().is_relative_to(root), "foreign checkout")
+    ident = payload.get("tool_use_id") or payload.get("tool_call_id") or payload.get("turn_id")
+    if event == "PostToolUse" and not (payload.get("tool_use_id") or payload.get("tool_call_id")):
+        ident = None
+    # Host events without a stable id are delivery observations, not unique human turns.
+    if not ident:
+        ident = fingerprint(payload)
+    obs_event(db, service, event, session, ident)
+    if event in ("SessionStart", "PreCompact", "Stop", "SessionEnd", "Interrupt"):
+        # Only resume an explicitly enrolled cursor. Payloads cannot select new input files.
+        path = payload.get("transcript_path")
+        if path and isinstance(path, str):
+            ident = obs_id(db, service.capitalize(), session, path)
+            if db.execute("SELECT 1 FROM cursors WHERE id=?", (ident,)).fetchone():
+                try:
+                    log = transcript(path)
+                    require(log["thread"] == session and log["service"].lower() == service, "source changed")
+                    obs_replay(db, Path(path))
+                except (OSError, ValueError, KeyError, IndexError, AttributeError, TypeError):
+                    obs_event(db, "replay", "gap", ident, "missing-or-foreign")
+    if event in ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "SessionEnd", "Interrupt"):
+        return obs_scan(root, db, service + "." + event)
+    return 0
+
+
+def obs_anchor(stream, pos):
+    stream.seek(max(0, pos - 4096))
+    return digest(stream.read(min(pos, 4096)))
+
+
+def obs_replay(db, path, start=None, end=None):
+    """Explicitly selected local range only. An incomplete tail stays pending, never gets skipped."""
+    log = transcript(str(path))
+    key = obs_id(db, log["service"], log["thread"], str(path))
+    past = db.execute("SELECT pos,anchor,start FROM cursors WHERE id=?", (key,)).fetchone()
+    pos = past[0] if past else start or 0
+    origin = past[2] if past else pos
+    require(start is None or start == origin, "cursor origin changed")
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        limit = size if end is None else end
+        if not 0 <= pos <= limit <= size or (past and obs_anchor(stream, pos) != past[1]):
+            obs_event(db, "replay", "gap", key, pos)
+            return "gap"
+        if pos:
+            stream.seek(pos - 1)
+            require(stream.read(1) == b"\n", "not at a record boundary")
+        stream.seek(pos)
+        result = "current"
+        while pos < limit:
+            raw = stream.readline(limit - pos)
+            if not raw.endswith(b"\n"):
+                result = "partial"
+                break
+            try:
+                event = event_content(log, raw)
+                row = json.loads(raw)
+                if event:
+                    kind = {"user": "prompt-observed", "assistant": "reply-observed",
+                            "call": "tool-call", "result": "tool-output"}.get(event[0])
+                    if kind:
+                        obs_event(db, "replay", kind, key, pos, digest(raw), pos=pos)
+                elif (row.get("type") == "response_item" and
+                      row.get("payload", {}).get("type") == "web_search_call"):
+                    obs_event(db, "replay", "search-call", key, pos, digest(raw), pos=pos)
+            except (TypeError, KeyError, ValueError, AttributeError):
+                obs_event(db, "replay", "gap", key, pos)
+                result = "gap"
+                break
+            pos = stream.tell()
+        db.execute("INSERT OR REPLACE INTO cursors VALUES (?,?,?,?)", (key, pos, obs_anchor(stream, pos), origin))
+    return result
+
+
+def obs_status(db):
+    events = {ch + "." + k: n for ch, k, n in db.execute(
+        "SELECT channel,kind,count(*) FROM events GROUP BY channel,kind ORDER BY channel,kind")}
+    pending = []
+    for seq, channel, key, old, new, category in db.execute(
+            "SELECT seq,channel,pathhash,old,new,groupname FROM deltas JOIN events USING(seq) ORDER BY seq,pathhash"):
+        pending.append(dict(batch=seq, trigger=channel, file_id=key, before=old, after=new, category=category))
+    # Co-change never proves coverage. Only decision files count as candidate records.
+    recorded = {r["batch"] for r in pending if r["category"] == "decision-file"}
+    for r in pending:
+        if r["category"] != "work":
+            r["state"] = "observation-only"
+        elif r["batch"] in recorded:
+            r["state"] = "cochange-unverified"
+        else:
+            r["state"] = "no-decision-file-delta"
+    return dict(build=OBS_BUILD, indexed=db.execute("SELECT count(*) FROM files").fetchone()[0],
+                events=events, pending=pending, cursors=[r[0] for r in db.execute("SELECT pos FROM cursors ORDER BY id")],
+                authority="none", semantic_review=False)
+
+
+# M04. Local research records are immutable and never evidence of operator approval.
+R_REF = re.compile(r"RS_[A-Z0-9_]+_([0-9]{8})_[0-9]{3}[A-Z]?#[FAG][0-9]+")
+R_OPS = {}
+
+
+def lab_enabled(db):
+    return bool(db.execute("SELECT 1 FROM meta WHERE key='review-v1'").fetchone())
+
+
+def research_schema(db):
+    db.execute("CREATE TABLE IF NOT EXISTS facts(ref TEXT PRIMARY KEY, rev TEXT UNIQUE, item TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS citations(ref TEXT PRIMARY KEY, target TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS edges(ref TEXT, unit TEXT, pin TEXT, PRIMARY KEY(ref,unit,pin))")
+
+
+def research_rows(db):
+    research_schema(db)
+    result = {}
+    for ref, rev, raw in db.execute("SELECT ref,rev,item FROM facts ORDER BY rowid"):
+        data = unique_json(raw)
+        require(fingerprint(data) == rev, "invalid research observation")
+        result[ref] = dict(data, revision=rev)
+    return result
+
+
+def research_alias(db, ref):
+    row = db.execute("SELECT target FROM citations WHERE ref=?", (text_field(ref),)).fetchone()
+    return row[0] if row else ref
+
+
+def rpath(root, name):
+    p = Path(text_field(name))
+    require(not p.is_absolute() and p.as_posix() == name and
+            all(not x.startswith(".") for x in p.parts) and p.parts, "project files only")
+    f = root / p
+    require(f.resolve() == f and f.is_file() and f.stat().st_nlink == 1, "need a local regular file")
+    return f
+
+
+def rselect(data, selector):
+    """A measured scalar, whole file, or one existing RS finding. Never evaluate project code."""
+    if not selector:
+        return digest(data)
+    if selector.startswith("finding/"):
+        meta, body = parse(data.decode("utf-8-sig"))
+        require(not study_errors(meta, body, meta["id"]) and meta["status"] == "done", "not a finished study")
+        n = int(selector.split("/")[1])
+        require(n > 0, "positive finding index")
+        return fingerprint(meta["findings"][n-1])
+    import ast
+    scope = ast.parse(data).body
+    tokens = selector.split(".")
+    for name in tokens[:-1]:
+        matches = [node for node in scope if isinstance(node, ast.ClassDef) and node.name == name]
+        require(len(matches) == 1, "unknown or ambiguous class")
+        scope = matches[0].body
+    values = []
+    for node in scope:
+        targets = ([node.target] if isinstance(node, ast.AnnAssign) else
+                   node.targets if isinstance(node, ast.Assign) else [])
+        if any(isinstance(x, ast.Name) and x.id == tokens[-1] for x in targets):
+            values.append(ast.literal_eval(node.value))
+    require(len(values) == 1 and type(values[0]) in (int, float, bool, str, type(None)), "need one scalar")
+    return fingerprint(values[0])
+
+
+def source_pin(root, loc):
+    fields(loc, ("path",), ("select",))
+    name, selector = loc["path"], loc.get("select", "")
+    if selector:
+        require(re.fullmatch(r"(?:finding/[1-9]\d*|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)", text_field(selector)),
+                "unknown selector")
+    if selector.startswith("finding/"):
+        require(name.startswith(STUDIES + "/RS_") and name.endswith(".md"), "expected a study")
+    return rselect(rpath(root, name).read_bytes(), selector)
+
+
+def new_fact(db, root, ref, raw):
+    match = R_REF.fullmatch(text_field(ref))
+    require(match and ANY_ID.fullmatch(ref.split("#")[0]), "bad observation reference")
+    require(is_date(day_of(match[1])), "invalid reference date")
+    fields(raw, ("kind", "text", "origin"), ("source", "supersedes", "opposes", "if_wrong"))
+    data = dict(raw)
+    require({"F": "fact", "A": "assumption", "G": "gap"}[ref.split("#")[1][0]] == data["kind"], "kind mismatch")
+    for key in ("text", "origin"):
+        data[key] = text_field(data[key]).strip()
+    if data["kind"] == "assumption":
+        text_field(data["if_wrong"])
+    else:
+        require("if_wrong" not in data, "not an assumption")
+    if "source" in data:
+        data["source_pin"] = source_pin(root, data["source"])
+    for op in ("supersedes", "opposes"):
+        if op in data:
+            target = research_alias(db, data[op])
+            require(target != ref and db.execute("SELECT 1 FROM facts WHERE ref=?", (target,)).fetchone(),
+                    "unknown or circular reference")
+            data[op] = target
+    rev = fingerprint(data)
+    existing = db.execute("SELECT target FROM citations WHERE ref=?", (ref,)).fetchone()
+    same = db.execute("SELECT ref FROM facts WHERE rev=?", (rev,)).fetchone()
+    target = same[0] if same else ref
+    if existing:
+        require(same and existing[0] == target, "immutable observation; add a correction")
+        return target, False
+    if not same:
+        db.execute("INSERT INTO facts VALUES (?,?,?)", (ref, rev, canonical(data)))
+    db.execute("INSERT INTO citations VALUES (?,?)", (ref, target))
+    return target, not bool(same)
+
+
+def note_cmd(db, root):
+    items = unique_json(sys.stdin.read())
+    require(isinstance(items, list) and items, "empty observations")
+    research_schema(db)
+    out = []
+    for item in items:
+        ref = item.pop("ref")
+        target, added = new_fact(db, root, ref, item)
+        out.append(dict(ref=ref, canonical=target, added=added))
+    return {"items": out, "authority": "none"}
+
+
+def research_state(db, root):
+    items = research_rows(db)
+    for ref, item in items.items():
+        problems = []
+        if "source" in item:
+            try:
+                if source_pin(root, item["source"]) != item["source_pin"]:
+                    problems.append("source-changed")
+            except (ValueError, IndexError, KeyError, TypeError, AttributeError, SyntaxError, OSError,
+                    RecursionError, yaml.YAMLError):
+                problems.append("source-unavailable")
+        item["issues"] = problems
+    for ref, item in items.items():
+        for op in ("supersedes", "opposes"):
+            if op in item:
+                items[item[op]]["issues"].append(op + ":" + ref)
+    return items
+
+
+def research_cmd(db, root):
+    return dict(items=research_state(db, root), citations=dict(db.execute(
+        "SELECT ref,target FROM citations WHERE ref<>target")), authority="none")
+
+
+R_OPS.update({"research": research_cmd, "note": note_cmd})
+
+
+# M05. Private analytical edges can point at an existing ruling but cannot issue one.
+def research_present(root):
+    if not (root / ".git").exists():
+        return False
+    gd = Path(os.fsdecode(obs_git(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+    return (gd / "tabulex-observer-v1").is_dir()
+
+
+def target_pin(root, unit, book):
+    key, sep, n = text_field(unit).partition("#")
+    require(ID.fullmatch(key) and (not sep or re.fullmatch("[1-9][0-9]*", n)), "invalid unit")
+    if book:
+        pin = role_pin(book, unit)
+        _, state = role_rule(root, book, unit)
+        require(state == "active", "inactive decision")
+        return fingerprint([unit, pin["sha256"], pin["head"], pin["verdict"]])
+    file = rpath(root, FOLDER + "/" + key + ".md")
+    meta, _ = parse(file.read_text(encoding="utf-8-sig"))
+    rules = meta["rule"]
+    require(meta["id"] == key and meta["status"] == "accepted" and isinstance(rules, list)
+            and (sep or len(rules) == 1), "not one active rule")
+    return fingerprint([unit, meta.get("scope"), meta.get("area"), meta.get("decision-makers"),
+                        rules[int(n or '1') - 1]])
+
+
+def reference_book(root):
+    config = load_config(root)
+    if "trust-project" in config or private_folder(root).exists():
+        return trusted_check(root, config)
+    return None
+
+
+def connect_cmd(db, root):
+    items = research_state(db, root)
+    entries = unique_json(sys.stdin.read())
+    require(isinstance(entries, list) and entries, "choose specific references")
+    book = reference_book(root)
+    additions = 0
+    for entry in entries:
+        fields(entry, ("ref", "unit"))
+        ref = research_alias(db, entry["ref"])
+        require(ref in items and not items[ref]["issues"], "unknown or disputed reference")
+        pin = target_pin(root, entry["unit"], book)
+        additions += db.execute("INSERT OR IGNORE INTO edges VALUES (?,?,?)",
+                                (ref, entry["unit"], pin)).rowcount
+    return dict(added=additions, authority="none")
+
+
+def edge_state(root, db, items):
+    edges = db.execute("SELECT ref,unit,pin FROM edges ORDER BY unit,ref").fetchall()
+    if not edges:
+        return []
+    book = reference_book(root)
+    rows = []
+    for ref, unit, pin in edges:
+        require(ref in items, "missing linked observation")
+        try:
+            ok = target_pin(root, unit, book) == pin
+        except (OSError, TypeError, ValueError, IndexError, KeyError, yaml.YAMLError):
+            ok = False
+        rows.append(dict(ref=ref, unit=unit, target_current=ok, issues=items[ref]["issues"]))
+    return rows
+
+
+def trace_cmd(db, root):
+    query = unique_json(sys.stdin.read())
+    fields(query, (), ("ref", "unit"))
+    items = research_state(db, root)
+    edges = edge_state(root, db, items)
+    if "ref" in query:
+        ref = research_alias(db, query["ref"])
+        require(ref in items, "unknown item")
+        edges = [e for e in edges if e["ref"] == ref]
+    if "unit" in query:
+        edges = [e for e in edges if e["unit"] == query["unit"]]
+    return dict(edges=edges, authority="none")
+
+
+def impact_research(root, key, report, decisions):
+    db = obs_db(root, False)
+    try:
+        ref = research_alias(db, key)
+        items = research_state(db, root)
+        if ref not in items:
+            raise SystemExit("tabulex: unrecognized local research reference")
+        rows = [e for e in edge_state(root, db, items) if e["ref"] == ref]
+    finally:
+        db.close()
+    # Old links do not silently migrate across a revised rule or a corrected premise.
+    found = [ref + " (local research only)"]
+    seen = set()
+    for e in rows:
+        flag = "target changed" if not e["target_current"] else ("revisit" if e["issues"] else "linked")
+        found.append("  " + e["unit"] + " (" + flag + ")")
+        if e["target_current"]:
+            seen.add(e["unit"].partition("#")[0])
+    queue = sorted(seen)
+    for k in queue:
+        for name, node in sorted(decisions.items()):
+            if name in seen or node.status not in LIVE:
+                continue
+            if any(k in node.get(rel) for rel in ("depends-on", "carries-out", "supersedes")):
+                seen.add(name)
+                queue.append(name)
+                found.append("    " + name + " (via " + k + ", document scope)")
+    report.notes.append("Research links confer no authority. No state changed.")
+    return report, found
+
+
+def research_advisory(root, report):
+    import sqlite3
+    db = None
+    try:
+        if not research_present(root):
+            return
+        db = obs_db(root, False)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='facts'").fetchone():
+            return
+        rows = edge_state(root, db, research_state(db, root))
+        n = len({e["unit"] for e in rows if e["issues"] or not e["target_current"]})
+        if n:
+            report.notes.append(f"Local research: revisit {n} rule unit(s). Authority unchanged.")
+        review_advisory(root, db, report)
+    except (OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError, AttributeError,
+            subprocess.CalledProcessError, yaml.YAMLError):
+        report.notes.append("Local research coverage unavailable. No authority change.")
+    finally:
+        if db is not None:
+            db.close()
+
+
+R_OPS.update({"connect": connect_cmd, "trace": trace_cmd})
+
+
+# M06. Compare snapshots, never import or run the observed program.
+def review_paths(root, db):
+    salt = db.execute("SELECT value FROM meta WHERE key='nonce'").fetchone()[0].encode()
+    files = obs_git(root, "ls-files", "-z", "-c", "-o", "--exclude-standard").split(b"\0")
+    return {digest(salt + f): os.fsdecode(f) for f in files if f}
+
+
+def source_shape(name, raw):
+    import ast
+    if name.endswith(".py"):
+        tree = ast.parse(raw)
+        symbols, scalars = [], {}
+        def visit(nodes, prefix):
+            for node in nodes:
+                if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if not node.name.startswith("_"):
+                        symbols.append(digest((prefix + node.name).encode()))
+                    if isinstance(node, ast.ClassDef):
+                        visit(node.body, prefix + node.name + ".")
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    names = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
+                    for target in names:
+                        if isinstance(target, ast.Name) and node.value is not None:
+                            key = digest((prefix + target.id).encode())
+                            scalars[key] = digest(ast.dump(node.value).encode())
+        visit(tree.body, "")
+        return dict(kind="py", structure=digest(ast.dump(tree).encode()),
+                    symbols=sorted(symbols), values=scalars)
+    if name.lower().endswith((".txt", ".rst", ".md")):
+        body = raw.decode("utf-8-sig")
+        tokens = {"exception": r"\b(?:unless|except|only if|except when)\b|예외|경우에만|제외하고",
+                  "limit": r"\b(?:never|forbidden|must not|do not|prohibit(?:ed)?|disallow)\b|금지|하지 않는다",
+                  "allow": r"\b(?:may|allow(?:ed)?|can|permitted)\b|허용|할 수 있",
+                  "require": r"\b(?:shall|must|required|always)\b|해야|반드시"}
+        return dict(kind="text", structure=digest(body.strip().encode()),
+                    terms={k: len(re.findall(v, body, re.I)) for k, v in tokens.items()})
+    return dict(kind="opaque")
+
+
+def revision_shape(root, db, key, version, name):
+    if version is None:
+        return {"kind": "absent"}
+    saved = db.execute("SELECT shape FROM shapes WHERE file=? AND stamp=?", (key, version)).fetchone()
+    if saved:
+        return unique_json(saved[0])
+    if not name or not version.startswith("100"):
+        return {"kind": "unknown"}
+    try:
+        oid = version.split(":")[1]
+        try:
+            raw = obs_git(root, "cat-file", "blob", oid)
+        except subprocess.CalledProcessError:
+            raw = rpath(root, name).read_bytes()
+            calc = hashlib.new("sha1" if len(oid) == 40 else "sha256", b"blob %d\0" % len(raw) + raw)
+            if calc.hexdigest() != oid:
+                return {"kind":"unknown"}
+        shape = source_shape(name, raw)
+    except (SyntaxError, OSError, ValueError, UnicodeError, RecursionError):
+        return {"kind": "unknown"}
+    db.execute("INSERT OR IGNORE INTO shapes VALUES (?,?,?)", (key, version, canonical(shape)))
+    return shape
+
+
+def change_signals(a, b, group):
+    signals = []
+    if "unknown" in (a["kind"], b["kind"]):
+        return ["comparison-incomplete"]
+    if b["kind"] == "absent":
+        return ["file-removed"]
+    if a["kind"] == "absent":
+        return ["new-surface"] if group == "work" or b.get("symbols") else ["new-document"]
+    if a["kind"] == b["kind"] == "py":
+        if a["structure"] == b["structure"]:
+            return ["same-python-tree"]
+        if set(a["symbols"]) - set(b["symbols"]):
+            signals.append("surface-removed")
+        if set(b["symbols"]) - set(a["symbols"]):
+            signals.append("new-surface")
+        if a["values"] != b["values"]:
+            signals.append("setting-changed")
+        return signals or ["implementation-changed"]
+    if a["kind"] == b["kind"] == "text":
+        if a["structure"] == b["structure"]:
+            return ["same-trimmed-text"]
+        for term, count in a["terms"].items():
+            if count != b["terms"][term]:
+                signals.append(term + ("-added" if count < b["terms"][term] else "-removed"))
+        if group == "decision-file":
+            signals.append("decision-changed")
+        return signals or ["document-changed"]
+    return ["opaque-change"]
+
+
+def enable_review(db, root):
+    research_schema(db)
+    if lab_enabled(db):
+        return {"enabled": True, "new": False}
+    db.execute("CREATE TABLE shapes(file TEXT,stamp TEXT,shape TEXT,PRIMARY KEY(file,stamp))")
+    db.execute("CREATE TABLE reviews(seq INTEGER,file TEXT,signals TEXT,PRIMARY KEY(seq,file))")
+    db.execute("INSERT INTO meta VALUES ('review-v1','active')")
+    db.execute("INSERT INTO meta VALUES ('review-start',?)",
+               (str(db.execute("SELECT COALESCE(max(seq),0) FROM events").fetchone()[0]),))
+    obs_scan(root, db, "enable")
+    return {"enabled": True, "new": True}
+
+
+def review_scan(root, db, delta, seq):
+    if seq:
+        paths = review_paths(root, db)
+        for key, old, new in delta:
+            path = paths.get(key)
+            group = db.execute("SELECT groupname FROM deltas WHERE seq=? AND pathhash=?", (seq,key)).fetchone()[0]
+            a = revision_shape(root, db, key, old, path)
+            b = revision_shape(root, db, key, new, path)
+            signals = change_signals(a, b, group)
+            if old and new and old.split(":")[0] != new.split(":")[0]:
+                signals.append("mode-changed")
+            db.execute("INSERT INTO reviews VALUES (?,?,?)", (seq, key, canonical(signals)))
+    recover_open(root, db)
+
+
+def review_items(db):
+    require(lab_enabled(db), "not activated")
+    return [dict(batch=seq, file_id=key, signals=unique_json(raw), before=old, after=new, group=group)
+            for seq, key, raw, old, new, group in db.execute(
+                "SELECT r.seq,r.file,r.signals,d.old,d.new,d.groupname FROM reviews r JOIN deltas d "
+                "ON r.seq=d.seq AND d.pathhash=r.file ORDER BY r.seq,r.file")]
+
+
+def review_cmd_local(db, root):
+    items = research_state(db, root)
+    return dict(observations=review_items(db), references=edge_state(root,db,items), authority="none",
+                disputed=[ref for ref, item in items.items() if item["issues"]])
+
+
+R_OPS.update({"enable": enable_review, "review": review_cmd_local})
+
+
+# M07. Repair the local work record, never the user's decision history.
+def recovery_schema(db):
+    db.execute("CREATE TABLE IF NOT EXISTS recovered(ticket TEXT PRIMARY KEY, seq INTEGER, file TEXT, "
+               "prior TEXT, current TEXT, reason TEXT, signals TEXT, proof TEXT, UNIQUE(seq,file))")
+    db.execute("CREATE TABLE IF NOT EXISTS reminders(reader TEXT PRIMARY KEY, version TEXT)")
+
+
+def recover_open(root, db):
+    """Project append-only observations into replayable, unprivileged work tickets."""
+    recovery_schema(db)
+    rows = db.execute("SELECT d.seq,d.pathhash,d.old,d.new,d.groupname,r.signals FROM deltas d "
+                      "LEFT JOIN reviews r ON d.seq=r.seq AND d.pathhash=r.file "
+                      "LEFT JOIN recovered c ON c.seq=d.seq AND c.file=d.pathhash "
+                      "WHERE c.seq IS NULL ORDER BY d.seq,d.pathhash").fetchall()
+    for seq, key, old, new, group, raw in rows:
+        signals = unique_json(raw) if raw else ["before-activation"]
+        ticket = obs_id(db, "recovery", seq, key, old, new)
+        past = db.execute("SELECT seq FROM recovered WHERE file=? AND reason='open' AND prior IS ? "
+                          "ORDER BY seq DESC LIMIT 1", (key,new)).fetchone()
+        if past:
+            # Do not silently erase intervening work acknowledged by a trusted reviewer.
+            acknowledged = db.execute("SELECT 1 FROM recovered WHERE file=? AND seq>=? AND reason IN ('reviewed','no-decision-needed')",
+                                      (key,past[0])).fetchone()
+        if past and not acknowledged:
+            db.execute("UPDATE recovered SET reason='returned',proof=? WHERE file=? AND seq>=? AND reason='open'",
+                       (ticket,key,past[0]))
+            reason = "exact-return"
+        elif signals in (["same-python-tree"], ["same-trimmed-text"]):
+            reason = "structural-match"
+        elif (group == "record" and signals in (["new-document"], ["document-changed"])) or (
+                group == "other-doc" and signals in (["new-document"], ["document-changed"])):
+            reason = "observed-document"
+        else:
+            reason = "open"
+        db.execute("INSERT INTO recovered VALUES (?,?,?,?,?,?,?,NULL)",
+                   (ticket,seq,key,old,new,reason,canonical(signals)))
+
+
+def change_history(db, paths):
+    """Every sampled file revision, including returns and ordinary documents.
+
+    The delta table defines membership. Reconciliation can only affect ordering
+    and annotations. A missing classification must never suppress a row.
+    """
+    rows = []
+    for seq, key, old, new, group, channel, ticket, reason, raw in db.execute(
+            "SELECT d.seq,d.pathhash,d.old,d.new,d.groupname,e.channel,c.ticket,c.reason,c.signals "
+            "FROM deltas d LEFT JOIN events e ON e.seq=d.seq "
+            "LEFT JOIN recovered c ON c.seq=d.seq AND c.file=d.pathhash ORDER BY d.seq,d.pathhash"):
+        rows.append(dict(batch=seq, file_id=key, path=paths.get(key), before=old, after=new,
+                         category=group, trigger=channel, ticket=ticket, state=reason or "unclassified",
+                         signals=unique_json(raw) if raw else [],
+                         priority="first" if reason in ("open",None) else "normal"))
+    # Keep the file order inside a batch deterministic and the original
+    # batch numbers intact, independently of review priority.
+    return sorted(rows, key=lambda r: r["priority"]!="first")
+
+
+def review_queue(db, root, private=False):
+    require(lab_enabled(db), "not activated")
+    # No consumer can close a ticket by declaring itself finished.
+    pending = []
+    summary = dict(db.execute("SELECT reason,count(*) FROM recovered GROUP BY reason"))
+    for ticket, seq, hashed, prior, current, raw in db.execute(
+            "SELECT ticket,seq,file,prior,current,signals FROM recovered WHERE reason='open' ORDER BY seq,file"):
+        pending.append(dict(ticket=ticket,batch=seq,file_id=hashed,before=prior,after=current,
+                            signals=unique_json(raw),basis="observed-change-only"))
+    items = research_state(db,root)
+    links = edge_state(root,db,items)
+    affected = [e for e in links if e["issues"] or not e['target_current']]
+    info = dict(open_changes=len(pending), revisit_units=len({e["unit"] for e in affected}),
+                gaps=db.execute("SELECT count(*) FROM events WHERE kind='gap'").fetchone()[0],
+                authority="none", history_count=db.execute("SELECT count(*) FROM deltas").fetchone()[0])
+    if private:
+        paths = review_paths(root, db)
+        info["history"] = change_history(db, paths)
+        info["history_scope"] = "all observed revisions since activation"
+        info["semantic_review"] = False
+        for row in pending:
+            row['path'] = paths.get(row['file_id'])
+        info.update(tickets=pending, affected=affected, counts=summary,
+                    recovered=sum(summary.values()))
+    return info
+
+
+def repair_cmd(db, root):
+    require(lab_enabled(db), "not activated")
+    obs_scan(root, db, "recover")
+    return review_queue(db, root, True)
+
+
+# Close one review without adding a ruling. The existing observer is the only writer.
+NO_DECISION = "no-decision-needed"
+
+
+def review_disposition(db, root, data, *, verify=False):
+    fields(data, ("ticket",) if verify else ("ticket", "event"))
+    ticket = text_field(data["ticket"])
+    require(lab_enabled(db), "observation is inactive")
+    b = reference_book(root)
+    require(b and not read_only(b) and not b.get("pending"), "no active review authority")
+    speaker = b["epochs"][-1]
+    require(current_actor() == speaker["thread"] and source_ready(speaker),
+            "only the designated session can review")
+    row = db.execute(
+        "SELECT c.seq,c.file,c.prior,c.current,c.reason,c.proof FROM recovered c "
+        "JOIN deltas d ON c.seq=d.seq AND c.file=d.pathhash "
+        "AND c.prior IS d.old AND c.current IS d.new WHERE c.ticket=?", (ticket,)).fetchone()
+    require(row, "unknown or inconsistent review")
+    seq, key, before, after, state, saved = row
+    require(ticket == obs_id(db, "recovery", seq, key, before, after), "wrong change identity")
+    closed = state == NO_DECISION
+    require(closed or (not verify and state == "open" and saved is None), "not an open review")
+    if closed:
+        stamp = unique_json(saved)
+        fields(stamp, ("event", "generation", "native_call_sha256"))
+        require(type(stamp["generation"]) is int and 1 <= stamp["generation"] <= len(b["epochs"]),
+                "invalid review generation")
+        epoch_info = b["epochs"][stamp["generation"] - 1]
+        name = text_field(stamp["event"])
+        require(verify or name == data["event"], "different closure already recorded")
+    else:
+        epoch_info, name = speaker, text_field(data["event"])
+
+    # Never accept a marker from stdin, a pasted user message or another conversation.
+    path = log_file(epoch_info["source"]) if closed else Path(speaker["source"])
+    require(identify(path) == epoch_info["thread"], "wrong source")
+    rec = read_action(path, name, epoch_info["start"])
+    action = rec["action"]
+    fields(action, ("project", "event", "op", "ticket", "before", "after", "reason"))
+    text_field(action["reason"])
+    require(action["op"] == "close-review" and action["project"] == b["project"]
+            and action["ticket"] == ticket and action["before"] == before and action["after"] == after,
+            "receipt does not cover this revision")
+    proof = dict(event=name, generation=epoch_info["generation"], native_call_sha256=rec["hash"])
+    if closed:
+        require(proof == stamp, "closure proof does not match its original call")
+    else:
+        require(rec["at"] >= speaker["cursor"] and not any(
+            x["call"] == rec["call"] or x["action"]["event"] == name for x in b["history"]),
+            "stale or reused review event")
+        # A later edit and an observed return to the same bytes are separate changes.
+        # Do not scan new observations into the store while closing one ticket.
+        require(not db.execute("SELECT 1 FROM deltas WHERE pathhash=? AND seq>?", (key, seq)).fetchone()
+                and db.execute("SELECT stamp FROM files WHERE pathhash=?", (key,)).fetchone() ==
+                (None if after is None else (after,))
+                and obs_snapshot(root, db).get(key, (None,))[0] == after, "file revision changed")
+        require(source_ready(speaker), "designated source changed")
+        result = db.execute("UPDATE recovered SET reason=?,proof=? WHERE ticket=? "
+                            "AND reason='open' AND proof IS NULL", (NO_DECISION, canonical(proof), ticket))
+        require(result.rowcount == 1, "concurrent review")
+    return dict(ticket=ticket, event=name, disposition=NO_DECISION, verified=True,
+                changed=not closed, authority="none", decision_created=False)
+
+
+def review_disposition_cli(root, verify):
+    """Lock in ledger-then-observer order. Do not advance the decision cursor."""
+    import fcntl
+    data = unique_json(sys.stdin.read())
+    fd = os.open(path_guard(root, root / FOLDER), os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        db = obs_db(root, False)
+        try:
+            result = review_disposition(db, root, data, verify=verify)
+            db.commit()
+            return result
+        finally:
+            db.close()
+    finally:
+        os.close(fd)
+
+
+def resolve_change_cmd(db, root):
+    """Only a replayable accepted decision explicitly citing this immutable ticket can cover it."""
+    data = unique_json(sys.stdin.read())
+    fields(data, ("ticket", "event", "unit"))
+    ticket, name, unit = [text_field(data[k]) for k in ("ticket", "event", "unit")]
+    require(lab_enabled(db), "not activated")
+    obs_scan(root, db, "resolve")
+    row = db.execute("SELECT file,current,reason,proof FROM recovered WHERE ticket=?", (ticket,)).fetchone()
+    require(row and row[2] in ("open","reviewed"), "not pending")
+    require((db.execute("SELECT stamp FROM files WHERE pathhash=?", (row[0],)).fetchone() or (None,))[0]
+            == row[1], "newer revision")
+    book = reference_book(root)
+    require(book and not read_only(book), "a local writable ruling is required")
+    proof = receipt_check(book, name)
+    record = next(h["action"] for h in book["history"] if h["action"]["event"] == name)
+    require(proof["operation"] == "decide" and record.get("note") == "review " + ticket + " " + unit,
+            "missing exact cross-reference")
+    decision = book["rows"][unit]
+    require(decision["event"] == name and state_of(decision) == "active" and
+            decision["verdict"] in ("session","operator"), "wrong or inactive ruling")
+    require(row[3] in (None, proof["native_call_sha256"]), "different verification")
+    db.execute("UPDATE recovered SET reason='reviewed',proof=? WHERE ticket=?",
+               (proof["native_call_sha256"],ticket))
+    return dict(ticket=ticket, covered=True, authority="none")
+
+
+def review_advisory(root, db, report):
+    if lab_enabled(db):
+        row = db.execute("SELECT count(*) FROM recovered WHERE reason='open'").fetchone()
+        if row[0]:
+            report.notes.append(f"Local changes awaiting review: {row[0]}. No authority change.")
+
+
+def with_observations(root, view, private):
+    import sqlite3
+    db = None
+    try:
+        if not research_present(root):
+            return view
+        db = obs_db(root, False)
+        if lab_enabled(db):
+            if private:
+                # A direct private handoff also samples work left outside a commit.
+                # This commits only observations. No rulings or read receipts.
+                obs_scan(root, db, "private-handoff")
+                db.commit()
+            info = review_queue(db,root,private)
+            if private or info['history_count'] or info['open_changes'] or info['revisit_units'] or info['gaps']:
+                view['local_observations'] = info
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, IndexError, AttributeError,
+            subprocess.CalledProcessError, yaml.YAMLError):
+        view['local_observations'] = dict(coverage='unavailable',authority='none')
+    finally:
+        if db is not None:
+            db.close()
+    return view
+
+
+# A hook invocation, a prepared message and its appearance in the transcript
+# are three separate observations. None of them conveys approval.
+def notice_receipt(epoch, message):
+    return dict(thread=digest(epoch["thread"].encode()), offset=Path(epoch["source"]).stat().st_size,
+                inode=epoch["inode"], notice=digest(message.encode()), build=VERSION)
+
+
+def notice_state(epoch, receipt):
+    if not receipt:
+        return "unconfirmed"
+    if (receipt["build"] != VERSION or not source_ready(epoch) or receipt["inode"] != epoch["inode"] or
+            receipt["thread"] != digest(epoch["thread"].encode())):
+        return "unconfirmed"
+    # Compare an exact developer message after emission, never quoted user text.
+    with Path(epoch["source"]).open("rb") as log:
+        log.seek(receipt["offset"])
+        for line in log:
+            try:
+                row = json.loads(line)
+                service, thread = agent_parts(epoch["thread"])
+                if service.startswith("agent/") and (row.get("agent") == service[6:] and row.get("session") == thread
+                        and row.get("type") == "notice" and row.get("origin") == "host"
+                        and digest(row["text"].encode()) == receipt["notice"]):
+                    return "seen-in-transcript"
+                item = row.get("payload", {})
+                if (service == "Codex" and row.get("type") == "response_item" and item.get("type") == "message"
+                        and item.get("role") == "developer" and any(
+                            part.get("type") == "input_text" and digest(part["text"].encode()) == receipt["notice"]
+                            for part in item["content"])):
+                    return "seen-in-transcript"
+            except (AttributeError, ValueError, KeyError, TypeError):
+                continue
+    return "emitted-unconfirmed"
+
+
+def delivery_status(root, status, connections):
+    if connections.get("local") != "enabled":
+        return {"local": "unavailable"}
+    import sqlite3
+    try:
+        db = obs_db(root, False)
+        try:
+            seen = dict(db.execute("SELECT key,value FROM meta WHERE key LIKE 'seen.%'"))
+            result = {k: "event-observed" if seen.get("seen." + k) == VERSION else "unconfirmed"
+                      for k in ("git", "claude", "codex", "agent")}
+            if status.get("this_session"):
+                hit = db.execute("SELECT value FROM meta WHERE key='local.notice'").fetchone()
+                b = reference_book(root)
+                result["handoff"] = notice_state(b["epochs"][-1], unique_json(hit[0]) if hit else None)
+            return result
+        finally:
+            db.close()
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+        return {"local": "unknown"}
+
+
+def host_context(db, service, payload, root):
+    """Only fixed text and counts, never a synthetic user instruction or an extra request."""
+    event = payload["hook_event_name"]
+    if event not in ("SessionStart", "UserPromptSubmit"):
+        return {}
+    try:
+        info = review_queue(db,root,True)
+    except (ValueError, TypeError, IndexError, KeyError, OSError, AttributeError, yaml.YAMLError):
+        # A broken or missing book must not roll back an observed change.
+        return {}
+    # Non-designated workers receive the established priority notice only.
+    # Match the bound host and session, never a claimed role in a payload.
+    history = []
+    host = runtime_service()
+    actual = current_actor()
+    if actual and (service == host.lower() or (service == "agent" and host.startswith("agent/"))) and (
+            payload["session_id"] == agent_parts(actual)[1]):
+        try:
+            b = reference_book(root)
+            if (b and not read_only(b) and b["epochs"][-1]["thread"] == actual
+                    and source_ready(b["epochs"][-1])):
+                history = info["history"]
+        except (ValueError, OSError, KeyError, TypeError, IndexError, yaml.YAMLError):
+            pass
+    key = obs_id(db, service, payload["session_id"])
+    stamp = fingerprint([[r["ticket"] for r in info["tickets"]],info["affected"],info["gaps"],
+                         [(r["batch"],r["file_id"],r["state"]) for r in history]])
+    previous = db.execute("SELECT version FROM reminders WHERE reader=?", (key,)).fetchone()
+    db.execute("INSERT OR REPLACE INTO reminders VALUES (?,?)", (key,stamp))
+    counts = (info["open_changes"],info["revisit_units"],info["gaps"])
+    if (previous == (stamp,) and (not history or event != "SessionStart")) or not (any(counts) or history):
+        return {}
+    msg = ("Tabulex observed %d unresolved changes, %d linked rules to revisit, %d coverage gaps. "
+           "This notice grants no authority." % counts)
+    if history:
+        msg += (" Private handoff includes all %d observed revisions. Read local_observations.history "
+                "from handoff --private, including normal priority and returns. Priority only sets order."
+                % len(history))
+        proof = notice_receipt(b["epochs"][-1], msg)
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('local.notice',?)", (canonical(proof),))
+    else:
+        msg += " Read the private review queue locally."
+    return dict(hookSpecificOutput=dict(hookEventName=event,additionalContext=msg))
+
+
+R_OPS.update({"recover":repair_cmd, "resolve-change":resolve_change_cmd})
+
+
+# Recovery is local to the original checkout. The ledger has its own backup and recovery commands.
+def observer_archive(root, args):
+    import sqlite3
+    folder = path_guard(root,root/LOCAL_WATCH)
+    protected(folder)
+    marker=regular_local(root,LOCAL_WATCH+"/install.json")
+    protected(marker)
+    identity=unique_json(marker.read_text(encoding="utf-8"))
+    need(identity["root"]==digest(os.fsencode(root)),"Different checkout.")
+    dest=regular_local(root,LOCAL_WATCH+"/events.db")
+    outside=backup_path(root,args.file)
+    if args.mode=="snapshot":
+        protected(dest)
+        need(not outside.exists(),"Choose a new backup name.")
+        with tempfile.TemporaryDirectory(dir=folder) as work:
+            copy=Path(work)/"snapshot.db"
+            source=sqlite3.connect(dest.as_uri()+"?mode=ro",uri=True,timeout=8)
+            try:
+                source.execute("PRAGMA trusted_schema=OFF")
+                target=sqlite3.connect(copy)
+                try:
+                    source.backup(target)
+                finally:
+                    target.close()
+            finally:
+                source.close()
+            raw=copy.read_bytes()
+    else:
+        protected(outside)
+        need(outside.is_file() and outside.stat().st_nlink==1 and not dest.exists()
+             and not any(Path(str(dest)+x).exists() for x in ("-journal","-wal","-shm")),
+             "Only recover a missing store with no outstanding journal.")
+        raw=outside.read_bytes()
+        need(digest(raw)==args.sha256,"Backup differs from saved digest.")
+    with tempfile.TemporaryDirectory(dir=folder) as scratch:
+        checked=Path(scratch)/"verified.db"
+        install_private(checked,raw)
+        db=sqlite3.connect(checked.as_uri()+"?mode=ro&immutable=1",uri=True)
+        try:
+            db.execute("PRAGMA trusted_schema=OFF")
+            need(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)]
+                 and db.execute("SELECT value FROM meta WHERE key='root'").fetchone()==(identity['root'],)
+                 and lab_enabled(db),"Store is damaged or belongs to another checkout.")
+            totals={name:db.execute("SELECT count(*) FROM "+name).fetchone()[0]
+                    for name in ("events","deltas","facts","edges","recovered")}
+        finally:
+            db.close()
+    install_private(outside if args.mode=="snapshot" else dest,raw)
+    return dict(sha256=digest(raw),counts=totals,authority="none",private=True)
+
+
+def rollback_project(root, args):
+    """Retain private history beside the detached installation. Never replace a modified hook."""
+    import fcntl
+    fd=os.open(root,os.O_RDONLY)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        folder=path_guard(root,root/LOCAL_WATCH)
+        protected(folder)
+        meta=regular_local(root,LOCAL_WATCH+"/install.json")
+        protected(meta)
+        state=unique_json(meta.read_text(encoding='utf-8'))
+        target=regular_local(root,TARGET_SCRIPT)
+        src=target.read_bytes()
+        if state.get("revert"):
+            keep=path_guard(root, folder/("update-"+digest(src)))
+            protected(keep)
+            prior=group_file(keep, "previous.py")
+            need(digest(prior) in PREVIOUS_OBSERVERS and src == Path(__file__).read_bytes(),
+                 "Check the installed and previous builds.")
+            managed_change(root, args, src, prior, True)
+            version=PREVIOUS_OBSERVERS[digest(prior)]
+            if args.dry_run:
+                return dict(verified=True,restore=version,dry_run=True)
+            return dict(restored=version,retained=keep.name,authority="none")
+        prior=regular_local(root,LOCAL_WATCH+"/previous.py").read_bytes()
+        need(state["root"]==digest(os.fsencode(root)) and state["version"]==digest(src)
+             and digest(prior)==state["previous"]==BASE_MIT_SHA
+             and digest(regular_local(root,LOCAL_WATCH+"/runner.py").read_bytes())==digest(src),
+             "No verified 2.0.0 predecessor for this installation.")
+        allowed=set(CLIENT_FILES.values()) | {".git/hooks/post-commit"}
+        need(set(state["files"])<=allowed,"Unknown local file.")
+        removed=[]
+        for rel,sha in state["files"].items():
+            p=regular_local(root,rel)
+            need(p.exists() and digest(p.read_bytes())==sha and (
+                rel.startswith(".git/") or not obs_git(root,"ls-files","--",rel)),
+                "A managed file was changed or shared. Preserve it.")
+            removed.append((p,p.read_bytes(),p.stat().st_mode & 0o777))
+        ignored=["/"+x for x in CLIENT_FILES.values() if x in state["files"]]
+        if ignored:
+            path=regular_local(root,".git/info/exclude")
+            raw=path.read_bytes()
+            tail=("\n# Tabulex local client files\n"+"\n".join(ignored)+"\n").encode()
+            head=raw[:-len(tail)]
+            need(raw.endswith(tail) and (digest(head) if state["exclude"] is not None else None)==state["exclude"]
+                 and (state["exclude"] is not None or not head),"Local excludes changed.")
+            perm=path.stat().st_mode & 0o777
+        need(state['mode'] in range(0o1000),"Unexpected original file mode.")
+        retired=folder.with_name("tabulex-retained-"+os.urandom(8).hex())
+        if args.dry_run:
+            return dict(verified=True,restore="2.0.0",dry_run=True)
+        changed=[]
+        try:
+            for p,data,mode in removed:
+                need(p.read_bytes()==data and not p.is_symlink(),"Changed connection.")
+                p.unlink()
+                changed.append((p,data,mode))
+            if ignored:
+                if state['exclude'] is None:
+                    path.unlink()
+                    changed.append((path,raw,perm))
+                else:
+                    change_file(path,raw,head,perm)
+            change_file(target,src,prior,state["mode"])
+            folder.rename(retired)
+        except BaseException:
+            if target.read_bytes()==prior:
+                change_file(target,prior,src,state["mode"])
+            if ignored and path.is_file() and path.read_bytes()==head and state["exclude"] is not None:
+                change_file(path,head,raw,perm)
+            for p,data,mode in reversed(changed):
+                if not p.exists():
+                    install_private(p,data)
+                    p.chmod(mode)
+            raise
+        return dict(restored="2.0.0",retained=retired.name,authority="none")
+    finally:
+        os.close(fd)
+
+
+def observe_cli(argv):
+    import sqlite3
+    parser = argparse.ArgumentParser(description="Local change observation. No decision authority.")
+    parser.add_argument("mode", choices=("init", "scan", "status", "git", "codex", "claude", "agent", "replay", "note", "research", "connect", "trace", "enable", "review", "recover", "resolve-change", "close-review", "verify-review", "snapshot", "restore-store"))
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--file", type=Path)
+    parser.add_argument("--start", type=int)
+    parser.add_argument("--end", type=int)
+    parser.add_argument("--version", action="version", version=OBS_BUILD)
+    parser.add_argument("--sha256")
+    args = parser.parse_args(argv)
+    archive=args.mode in ("snapshot","restore-store")
+    if (args.mode=="restore-store") != (args.sha256 is not None):
+        parser.error("restore-store requires --sha256")
+    if (args.mode == "replay" or archive) != bool(args.file) or (args.mode != "replay" and
+            (args.start is not None or args.end is not None)):
+        parser.error("replay and private archives require --file. Only replay uses offsets.")
+    try:
+        root = args.root.resolve(strict=True)
+        if archive:
+            print(canonical(observer_archive(root,args)))
+            return 0
+        if args.mode in ("close-review", "verify-review"):
+            print(canonical(review_disposition_cli(root, args.mode == "verify-review")))
+            return 0
+        db = obs_db(root, args.mode == "init")
+        try:
+            result = {}
+            if args.mode in R_OPS:
+                result = R_OPS[args.mode](db, root)
+            elif args.mode in ("init", "scan", "git"):
+                count = obs_scan(root, db, args.mode, args.mode == "init")
+                if args.mode != "git":
+                    result = dict(build=OBS_BUILD, changes=count)
+            elif args.mode in ("codex", "claude", "agent"):
+                payload = unique_json(sys.stdin.read())
+                obs_hook(db, args.mode, payload, root)
+                if lab_enabled(db):
+                    result = host_context(db, args.mode, payload, root)
+            elif args.mode == "replay":
+                result = dict(state=obs_replay(db, args.file, args.start, args.end))
+            else:
+                result = obs_status(db)
+            if args.mode in ("git", "codex", "claude", "agent"):
+                db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", ("seen." + args.mode, VERSION))
+            db.commit()
+        finally:
+            db.close()
+        if args.mode != "git":
+            print(canonical(result))
+        return int(result.get("state") == "gap")
+    except (OSError, sqlite3.Error, subprocess.CalledProcessError, KeyError, TypeError, AttributeError,
+            ValueError, OverflowError, IndexError, SystemExit):
+        print("Tabulex: observation unavailable; coverage unknown. No decision made.", file=sys.stderr)
+        return 1
+
+
+# A private, explicit group routes notifications. It has no decision operations.
+GROUP_EVENTS = ("SessionStart", "UserPromptSubmit")
+
+
+def group_home():
+    base = actor_home(runtime_service())
+    need(base.is_absolute() and base.is_dir() and not base.is_symlink(),
+         "Select an existing local agent home.")
+    base = base.resolve()
+    need(not any((d/".git").exists() for d in (base, *base.parents))
+         and all(c.isprintable() for c in str(base)), "Keep the group outside Git.")
+    return base / "tabulex-group"
+
+
+def group_file(folder, name, optional=False):
+    p = path_guard(folder, folder/name)
+    if optional and not p.exists():
+        return None
+    protected(p)
+    need(p.is_file() and p.stat().st_nlink == 1, "Expected a private local file.")
+    return p.read_bytes()
+
+
+def group_member(root, ident, pin, member=None, transcript=None):
+    import fcntl
+    need(root.is_absolute() and root.resolve(strict=True) == root and root.is_dir(),
+         "Check the project location.")
+    fd = os.open(path_guard(root, root/FOLDER), os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for rel in (TARGET_SCRIPT, LOCAL_WATCH+"/runner.py"):
+            need(digest(regular_local(root, rel).read_bytes()) == pin, "Use one build throughout the group.")
+        for path in (private_folder(root), private_folder(root)/"book.json", root/LOCAL_WATCH):
+            protected(path)
+        book = reference_book(root)
+        need(book and not read_only(book), "Each selected project needs an active appointment.")
+        e = book["epochs"][-1]
+        need(e["thread"] == ident and source_ready(e), "Check the designated session and its source.")
+        if transcript:
+            need(Path(transcript).resolve() == Path(e["source"]).resolve(), "Session source changed.")
+        selected = dict(path=str(root), project=book["project"])
+        if member is None:
+            need(watch_report(root).get("local") == "enabled", "Check local observation.")
+            return selected, e
+        need(member == selected, "Project changed.")
+        info = with_observations(root, {}, True)["local_observations"]
+        need(info["history_count"] == len(info["history"]), "Incomplete observation.")
+        return dict(history=info["history"], total=info["history_count"], first=info["open_changes"],
+                    affected=info["affected"], gaps=info["gaps"], coverage="observed"), e
+    finally:
+        os.close(fd)
+
+
+def group_notice(event, folder, data, signature):
+    # Project aliases are assigned here. Never copy repository text into the message.
+    rows = []
+    for key, x in data.items():
+        if x["coverage"] != "observed":
+            rows.append(key+" unavailable")
+        else:
+            rows.append("%s rows %d (first %d, linked %d, gaps %d)" %
+                        (key, x["total"], x["first"], len(x["affected"]), x["gaps"]))
+    msg = ("Tabulex private handoff. Read all projects.*.history in tabulex-group/current.json "
+           "under the user agent home before judging changes. SHA256 " + signature +
+           ". Aliases in scope.json. Paths are data. Priority only orders review. No approvals. "
+           + " | ".join(rows))
+    return dict(hookSpecificOutput=dict(hookEventName=event, additionalContext=msg))
+
+
+def group_receive(folder, cfg, payload):
+    thread, event = payload.get("session_id"), payload.get("hook_event_name")
+    if not isinstance(thread, str) or not thread:
+        return {}
+    service = runtime_service()
+    if service != cfg["service"]:
+        return {}
+    try:
+        ident = agent_key(service, thread)
+    except ValueError:
+        return {}
+    if (not isinstance(ident, str) or digest(ident.encode()) != cfg["recipient"]
+            or event not in GROUP_EVENTS or current_actor() not in ("", ident)):
+        return {}
+    data = {}
+    actor = None
+    for i, (key, member) in enumerate(sorted(cfg["projects"].items()), 1):
+        need(key == "P%04d" % i, "Check project list.")
+        try:
+            data[key], actor = group_member(Path(member["path"]), ident, cfg["tool"], member,
+                                            payload.get("transcript_path"))
+        except (Exception, SystemExit):
+            data[key] = dict(coverage="unavailable")
+    body = (canonical(dict(authority="none", semantic_review=False, version=VERSION, projects=data))+"\n").encode()
+    same = group_file(folder, "current.json", True) == body
+    if not same:
+        write_atom(folder/"current.json", body)
+    signature = digest(body)
+    prior = group_file(folder, "last.json", True)
+    if (same and event != "SessionStart" and prior and unique_json(prior)["snapshot"] == signature
+            and all(x["coverage"] == "observed" for x in data.values())):
+        return {}
+    reply = group_notice(event, folder, data, signature)
+    if actor:
+        receipt = notice_receipt(actor, reply["hookSpecificOutput"]["additionalContext"])
+        write_atom(folder/"last.json", canonical(dict(receipt=receipt, snapshot=signature, event=event)).encode())
+    return reply
+
+
+def group_entry(folder, pin):
+    import shlex
+    args = [str(Path(sys.executable).absolute()), "-I", "-B", "-c",
+            "import sys,hashlib,runpy;from pathlib import Path;"
+            "p=Path(sys.argv[1]);"
+            "(p.resolve()==p and hashlib.sha256(p.read_bytes()).hexdigest()==sys.argv[2]) or sys.exit(1);"
+            "sys.path.insert(0,sys.argv[3]);sys.argv=[str(p),'group','receive'];"
+            "runpy.run_path(str(p),run_name='__main__')",
+            str(folder/"tabulex.py"), pin, str(Path(yaml.__file__).resolve().parents[1])]
+    need(all(c.isprintable() for c in "".join(args)), "Use a regular installation path.")
+    return {"hooks": [{"type": "command", "command": shlex.join(args), "timeout": 30}]}
+
+
+def group_hooks(folder, entry, remove=False):
+    name = "settings.json" if runtime_service() == "Claude" else "hooks.json"
+    path = path_guard(folder.parent, folder.parent/name)
+    need(not path.exists() or (path.is_file() and path.stat().st_nlink == 1
+         and path.stat().st_uid == os.geteuid()), "Check the existing hooks file.")
+    raw = path.read_bytes() if path.exists() else None
+    obj = unique_json(raw) if raw is not None else {}
+    hooks = obj.setdefault("hooks", {})
+    for event in GROUP_EVENTS:
+        rows = hooks.setdefault(event, [])
+        need(isinstance(rows, list), "Check existing agent hooks.")
+        if remove:
+            need(rows.count(entry) == 1, "The shared connection changed. Check both event settings.")
+            rows.remove(entry)
+            if not rows:
+                del hooks[event]
+        else:
+            need(not any(str(folder/"tabulex.py") in canonical(r) for r in rows),
+                 "A group hook already exists. Check group status.")
+            rows.append(entry)
+    return path, raw, (json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False)+"\n").encode()
+
+
+def group_connect(folder, selected, preview):
+    import shutil
+    ident = current_actor()
+    need(ident, "Run inside the designated conversation.")
+    need(selected and len(selected) < 10000, "Name the projects to connect.")
+    roots = [p.resolve(strict=True) for p in selected]
+    need(len(set(roots)) == len(roots), "Duplicate project.")
+    src = Path(__file__).read_bytes()
+    pin = digest(src)
+    projects = {}
+    source = None
+    for i, root in enumerate(roots, 1):
+        item, epoch = group_member(root, ident, pin)
+        need(not source or source == epoch["source"], "Select projects with the same session source.")
+        source = epoch["source"]
+        projects["P%04d" % i] = item
+    entry = group_entry(folder, pin)
+    config, raw, body = group_hooks(folder, entry)
+    result = dict(projects=len(projects), events=list(GROUP_EVENTS), authority="none", preview=preview)
+    if preview:
+        return result
+    scope = dict(service=runtime_service(), recipient=digest(ident.encode()), tool=pin, projects=projects, entry=entry,
+                 hooks=digest(body), original=None if raw is None else digest(raw))
+    folder.mkdir(mode=0o700)
+    try:
+        protected(folder)
+        install_private(folder/"tabulex.py", src)
+        install_private(folder/"scope.json", (canonical(scope)+"\n").encode())
+        if raw is not None:
+            install_private(folder/"hooks.before", raw)
+            change_file(config, raw, body, config.stat().st_mode & 0o777)
+        else:
+            install_private(config, body)
+    except BaseException:
+        if not config.is_file() or config.read_bytes() != body:
+            shutil.rmtree(folder)
+        raise
+    return dict(result, state="configured-unverified")
+
+
+def group_offer(root, result, ask):
+    """Show the question in JSON as well as on an interactive terminal. Never opt in by default."""
+    try:
+        service = runtime_service()
+        if not (actor_home(service)/"tabulex-group").exists():
+            return
+        folder = group_home()
+        protected(folder)
+        cfg = unique_json(group_file(folder, "scope.json"))
+        book = reference_book(root)
+        if not book:
+            result["group"] = "check-after-appointment"
+            return
+        if read_only(book):
+            return
+        e = book["epochs"][-1]
+        if (digest(e["thread"].encode()) != cfg["recipient"] or service != cfg["service"]
+                or not source_ready(e)):
+            return
+        if cfg["tool"] != digest(Path(__file__).read_bytes()):
+            result["group"] = "check-group-version"
+            return
+        if any(m["path"] == str(root) for m in cfg["projects"].values()):
+            result["group"] = "already-connected"
+            return
+        ko = load_config(root)["language"] == "ko"
+        question = ("이 프로젝트의 변경 이력도 같은 신뢰세션의 기존 묶음에 추가할까요?" if ko else
+                    "Add this project's change history to the existing group for the same session?")
+        result["group"] = dict(question=question, default=False,
+                               if_confirmed="python3 scripts/tabulex.py group add .")
+        if ask and current_actor() == e["thread"] and sys.stdin.isatty() and sys.stderr.isatty():
+            print(question + " [y/N] ", end="", file=sys.stderr, flush=True)
+            if sys.stdin.readline().strip().casefold() in ("y", "yes", "예", "네"):
+                result["group"] = group_manage("add", [root])
+            else:
+                result["group"] = "not-added"
+    except (Exception, SystemExit):
+        result["group"] = "check-group-status"
+
+
+def group_add(folder, cfg, candidates, preview):
+    need(len(candidates) == 1, "Choose one project.")
+    actor = current_actor()
+    need(digest(actor.encode()) == cfg["recipient"] and cfg["service"] == runtime_service(),
+         "Use the existing designated session.")
+    need(digest(Path(__file__).read_bytes()) == cfg["tool"], "Check the group version.")
+    group_hooks(folder, cfg["entry"], True)
+    item, e = group_member(candidates[0].resolve(strict=True), actor, cfg["tool"])
+    selection = cfg["projects"]
+    for member in selection.values():
+        old, old_epoch = group_member(Path(member["path"]), actor, cfg["tool"])
+        need(old == member and e["source"] == old_epoch["source"], "Check group membership.")
+        if member == item:
+            return dict(state="already-connected")
+    need(len(selection) < 9999, "Group full.")
+    before = group_file(folder, "scope.json")
+    need(unique_json(before) == cfg, "Group changed.")
+    selection["P%04d" % (len(selection) + 1)] = item
+    if not preview:
+        change_file(folder/"scope.json", before, (canonical(cfg)+"\n").encode(), 0o600)
+    return dict(state="add-preview" if preview else "added", projects=len(selection), authority="none")
+
+
+def group_manage(action, selected=(), preview=False):
+    import fcntl
+    from contextlib import ExitStack
+    folder = group_home()
+    need(not folder.is_symlink(), "Check the private group folder.")
+    with ExitStack() as stack:
+        lock = os.open(folder.parent, os.O_RDONLY)
+        stack.callback(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if action == "connect":
+            need(not folder.exists(), "A group already exists. Check its status before disconnecting.")
+            return group_connect(folder, selected, preview)
+        if not folder.exists() and action == "status":
+            return dict(state="not-connected")
+        protected(folder)
+        cfg = unique_json(group_file(folder, "scope.json"))
+        if action == "disconnect":
+            path, raw, remainder = group_hooks(folder, cfg["entry"], True)
+            original = group_file(folder, "hooks.before", True)
+            need((digest(original) if original is not None else None) == cfg["original"],
+                 "Check the saved settings.")
+            if not preview:
+                if digest(raw) == cfg["hooks"]:
+                    remainder = original
+                if remainder is None:
+                    need(path.read_bytes() == raw, "Agent hooks changed.")
+                    path.unlink()
+                else:
+                    change_file(path, raw, remainder, path.stat().st_mode & 0o777)
+                # Preserve local receipts and the original settings, never the active command.
+                folder.rename(folder.with_name("tabulex-group.off-"+os.urandom(8).hex()))
+            return dict(preview=preview, state="disconnect-preview" if preview else "disconnected")
+        need(digest(group_file(folder, "tabulex.py")) == cfg["tool"], "Check the group installation.")
+        if action == "add":
+            return group_add(folder, cfg, selected, preview)
+        if action == "receive":
+            need(digest(Path(__file__).read_bytes()) == cfg["tool"], "Group build changed.")
+            return group_receive(folder, cfg, unique_json(sys.stdin.read()))
+        group_hooks(folder, cfg["entry"], True)
+        result = dict(state="configured-unverified", projects=len(cfg["projects"]), authority="none")
+        ident = current_actor()
+        if digest(ident.encode()) != cfg["recipient"]:
+            return result
+        ready, actor = 0, None
+        for m in cfg["projects"].values():
+            try:
+                item, e = group_member(Path(m["path"]), ident, cfg["tool"])
+                if item == m:
+                    actor = e
+                    ready += 1
+            except (Exception, SystemExit):
+                continue
+        last = group_file(folder, "last.json", True)
+        snapshot = group_file(folder, "current.json", True)
+        result["ready"] = ready
+        if last and snapshot and actor:
+            proof = unique_json(last)
+            if digest(snapshot) == proof["snapshot"]:
+                result["state"] = notice_state(actor, proof["receipt"])
+                result["last_unavailable"] = sum(
+                    p["coverage"] != "observed" for p in unique_json(snapshot)["projects"].values())
+        if ready < result["projects"]:
+            result["state"] = "check-projects"
+        return result
+
+
+def group_cli(argv):
+    parser = argparse.ArgumentParser(description="Route private histories to a shared designated session.",
+                                     allow_abbrev=False)
+    parser.add_argument("action", choices=("connect", "add", "status", "disconnect", "receive"))
+    parser.add_argument("projects", nargs="*", type=Path)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    if (args.projects and args.action not in ("connect","add")) or (args.dry_run and args.action not in ("connect","add","disconnect")):
+        parser.error("Use project paths for connect or add. Preview connect, add or disconnect.")
+    try:
+        result = group_manage(args.action, args.projects, args.dry_run)
+        if result:
+            print(canonical(result))
+        return 0
+    except (Exception, SystemExit) as exc:
+        detail = str(exc) if args.action != "receive" and isinstance(exc, SetupError) else "Check the local group."
+        print("BLOCK  " + detail, file=sys.stderr)
+        return 1
+
+
 def main():
+    if sys.argv[1:2] == ["group"]:
+        return group_cli(sys.argv[2:])
+    if sys.argv[1:2] == ["observe"]:
+        return observe_cli(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("init", "build", "check", "impact", "done") + ONBOARD + REVIEW_COMMANDS)
     parser.add_argument("id", nargs="?", help="the record to look at, for impact and done")
@@ -4491,7 +6597,7 @@ def main():
     parser.add_argument("--event", help="ID of a completed trusted review event")
     parser.add_argument("--part", help="check one current role reference from handoff")
     parser.add_argument("--private", action="store_true",
-                        help="handoff only: include private names on rules with multiple findings")
+                        help="handoff only: include private names for multiple findings and all observed revisions")
     parser.add_argument("--session", type=Path, help="session log for binding, succession or recovery")
     parser.add_argument("--file", type=Path, help="private backup path outside Git")
     parser.add_argument("--transfer-from", type=Path, help="resume only: leave this prior checkout read-only")

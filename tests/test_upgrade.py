@@ -86,8 +86,19 @@ class Upgrade(onboarding.Project):
             self.replace_pair()
             self.cli("build")
             self.cli("check", "--authority", code=1)
+            # This fixture manually swaps in a different program, with no
+            # supported MIT predecessor. Undo its local client files as part
+            # of the manual downgrade. Never exclude them from the snapshot.
+            expected = t.watch_plan(self.root)[1]
             self.assertEqual(self.cli("setup")["state"], "documents")
             self.unbound()
+            for name, raw in expected.items():
+                path = self.root / name
+                self.assertTrue(path.is_relative_to(self.base))
+                self.assertNotIn(name, before)
+                self.assertEqual(path.read_bytes(), raw)
+                if name in t.CLIENT_FILES.values():
+                    path.unlink()
             for name in (SCRIPT, CI):
                 self.put(name, before[name])
             self.assertEqual(self.snapshot(), before)
