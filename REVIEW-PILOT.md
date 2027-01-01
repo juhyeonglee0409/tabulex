@@ -1,4 +1,4 @@
-# Tabulex 2.1.0 · Review and upgrade guide
+# Tabulex 2.1.1 · Review and upgrade guide
 
 [한국어](REVIEW-PILOT.ko.md) · [Start here](README.md) · [Design](DESIGN.md)
 
@@ -9,7 +9,13 @@
 - **Existing 1.7 project** — use the upgrade section below. For an existing 2.0 ledger see [restoration](#o04--restore-a-private-ledger).
 - **Teammate's clone** — see [what each check establishes](#what-each-check-establishes).
 
-## Upgrading MIT 2.0.0 to 2.1.0
+## Managed 2.1.0 installations
+
+Pause all writers and back up the project, private ledger, observation store, local connections and original transcripts. Keep a copy of every member of a shared group. From each project root, run the new distribution's `tabulex setup --dry-run`. Expect `update_from` to show 2.1.0. Run `tabulex setup` and check the installed script, its connections and the existing authority. Use the [group instructions](AGENT-HOSTS.md) to reconnect a managed group once every member runs the same build. Check the complete private history before resuming work.
+
+After an interruption, keep writers paused. Check the files together, including the runner and hook settings. Use the documented rollback only for a complete installation that passes the preview. For a partial update restore the matching pre-update files from your private backup, preserving any later work. See [observation and recovery](OBSERVATION.md).
+
+## Upgrading MIT 2.0.0 to 2.1.1
 
 Read [observation and recovery](OBSERVATION.md) and use a copy first. Back up current documents, private book and original conversations. Pause work. Run the new script with `setup --dry-run` in the project and look for the unmodified MIT 2.0.0 upgrade. Repeat without the preview flag. Check documents and the existing authority. Keep the original appointment. Manual migration instructions below apply to 1.7 and the earlier alpha only.
 
@@ -17,11 +23,11 @@ Read [observation and recovery](OBSERVATION.md) and use a copy first. Back up cu
 
 Leave `init` and `setup` for new installations. Check the existing project and back up the private ledger and original conversations as well. Review any customized files before replacing them. With work paused at the original project path, copy `tabulex.py` and `template/scripts/TABULEX-LICENSE.txt` together to `scripts/tabulex.py` and `scripts/TABULEX-LICENSE.txt`. Preserve the project’s own `LICENSE`, configuration, decisions, ledger and transcripts. The bundled alpha workflow still works.
 
-Check for `2.1.0` with `python3 scripts/tabulex.py --version`, then run `doctor` and `check`. On a bound project also run `check --authority`. Keep the existing appointment. Before changing paths, see [ledger recovery](#o04--restore-a-private-ledger). If nothing else has changed, restore both previous files together to roll back.
+Check for `2.1.1` with `python3 scripts/tabulex.py --version`, then run `doctor` and `check`. On a bound project also run `check --authority`. Keep the existing appointment. Before changing paths, see [ledger recovery](#o04--restore-a-private-ledger). If nothing else has changed, restore both previous files together to roll back.
 
 ## Tested environments
 
-The release checks use PyYAML 6.0.3 and the same synthetic test suite across the twelve ARM64 configurations below.
+The 2.1.0 checks used PyYAML 6.0.3 and the same synthetic test suite across the twelve ARM64 configurations below.
 
 | System | Git | CPython versions tested |
 | --- | --- | --- |

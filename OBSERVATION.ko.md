@@ -1,4 +1,4 @@
-# 타뷸렉스 2.1.0 · 로컬 관찰
+# 타뷸렉스 2.1.1 · 로컬 관찰
 
 [English](OBSERVATION.md) · [신뢰세션과 교체](REVIEW-PILOT.ko.md)
 

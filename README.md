@@ -1,4 +1,4 @@
-# Tabulex 2.1.0
+# Tabulex 2.1.1
 
 [한국어](README.ko.md) · [Quick start](#quick-start) · [The Roman legion](#1-change-of-shift) · [How it works](#6-how-tabulex-works) · [What it checks](#8-what-the-checker-can-tell-you) · [Using Tabulex](#10-using-tabulex) · [License](#12-license)
 
@@ -8,16 +8,16 @@ Tabulex reads the decisions you keep in Git and **gives the next AI agent just t
 
 ## Quick start
 
-Install **[tabulex-ai](https://pypi.org/project/tabulex-ai/2.1.0/)** from PyPI. Run it as **`tabulex`**. The package named `tabulex` on PyPI is a PDF table extractor.
+Install **[tabulex-ai](https://pypi.org/project/tabulex-ai/2.1.1/)** from PyPI. Run it as **`tabulex`**. The package named `tabulex` on PyPI is a PDF table extractor.
 
 You’ll need Git and Python 3.9 or later. On macOS or Linux, activate a [virtual environment](#set-it-up) you plan to keep. pip installs PyYAML for you.
 
 ```sh
-python -m pip install tabulex-ai==2.1.0
+python -m pip install tabulex-ai==2.1.1
 tabulex --version
 ```
 
-Expect `tabulex 2.1.0`. Installing the command leaves your project untouched.
+Expect `tabulex 2.1.1`. Installing the command leaves your project untouched.
 
 **Set up a project.** From the root of a Git repository that’s new to Tabulex, preview the changes first. Already using Tabulex? Read the [upgrade guide](REVIEW-PILOT.md) before changing the project.
 
@@ -527,11 +527,11 @@ In a new shell, repeat only the second line. Local observation uses the Python p
 
 **Existing projects.** Updating the Python package leaves the project’s copy of `scripts/tabulex.py` in place. Back up the project and private history, then [rehearse the upgrade and rollback](REVIEW-PILOT.md) on a copy. Start with `tabulex setup --dry-run`.
 
-**From source.** For the demos and the photography club example, use the [2.1.0 source archive](https://github.com/juhyeonglee0409/tabulex/releases/tag/v2.1.0) or the checkout below. The wheel omits those examples. If you only want to run the demos, stop after the version check and change into the source directory.
+**From source.** For the demos and the photography club example, use the [2.1.1 source archive](https://github.com/juhyeonglee0409/tabulex/releases/tag/v2.1.1) or the checkout below. The wheel omits those examples. If you only want to run the demos, stop after the version check and change into the source directory.
 
 ```sh
 tabulex_dir="$(mktemp -d)"
-git clone --depth 1 --branch v2.1.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
+git clone --depth 1 --branch v2.1.1 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
 python3 -m pip install PyYAML
 python3 "$tabulex_dir/tabulex.py" --version
 ```

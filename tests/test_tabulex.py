@@ -1415,7 +1415,7 @@ class ThisRepository(unittest.TestCase):
         self.assertEqual(self.files(root), {})
 
     def test_the_install_command_names_this_version(self):
-        self.assertEqual(tool.VERSION, "2.1.0")
+        self.assertEqual(tool.VERSION, "2.1.1")
         executable = subprocess.run([sys.executable, str(ROOT / "tabulex.py"), "--version"],
                                     check=True, capture_output=True, text=True)
         self.assertEqual(executable.stdout.strip(), f"tabulex {tool.VERSION}")

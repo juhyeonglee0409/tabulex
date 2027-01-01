@@ -1,4 +1,4 @@
-# Tabulex 2.1.0 · Local observation
+# Tabulex 2.1.1 · Local observation
 
 [한국어](OBSERVATION.ko.md) · [Review and upgrade](REVIEW-PILOT.md)
 

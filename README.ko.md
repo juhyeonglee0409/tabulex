@@ -1,4 +1,4 @@
-# Tabulex 2.1.0
+# Tabulex 2.1.1
 
 [English](README.md) · [빠른 시작](#빠른-시작) · [로마군 이야기](#1-근무-교대) · [구조](#6-타뷸렉스의-구조) · [검사 범위](#8-검사-범위와-한계) · [사용 방법](#10-사용-방법) · [이용 조건](#12-이용-조건)
 
@@ -8,16 +8,16 @@ AI가 한도를 5회에서 50회로 바꿨다. 결정문을 고치는 일은 깜
 
 ## 빠른 시작
 
-PyPI에서 **[tabulex-ai](https://pypi.org/project/tabulex-ai/2.1.0/)**를 설치하고 **`tabulex`**로 실행한다. PyPI에 `tabulex`라는 이름으로 등록된 패키지는 PDF에서 표를 추출하는 별개의 도구다.
+PyPI에서 **[tabulex-ai](https://pypi.org/project/tabulex-ai/2.1.1/)**를 설치하고 **`tabulex`**로 실행한다. PyPI에 `tabulex`라는 이름으로 등록된 패키지는 PDF에서 표를 추출하는 별개의 도구다.
 
 Git과 Python 3.9 이상이 필요하다. macOS나 Linux에서 계속 사용할 [가상 환경](#설치)을 활성화한 뒤 실행한다. PyYAML은 pip가 함께 설치한다.
 
 ```sh
-python -m pip install tabulex-ai==2.1.0
+python -m pip install tabulex-ai==2.1.1
 tabulex --version
 ```
 
-`tabulex 2.1.0`이 나오면 설치된 것이다. 여기까지는 프로젝트 파일이 바뀌지 않는다.
+`tabulex 2.1.1`이 나오면 설치된 것이다. 여기까지는 프로젝트 파일이 바뀌지 않는다.
 
 **프로젝트에 적용하기.** 타뷸렉스를 처음 쓰는 Git 저장소의 최상위 폴더에서 변경 내용을 먼저 확인한다. 이미 타뷸렉스를 쓰고 있다면 [교체 안내서](REVIEW-PILOT.ko.md)를 먼저 읽는다.
 
@@ -531,11 +531,11 @@ python3 -m venv "$HOME/.venvs/tabulex"
 
 **이미 타뷸렉스를 쓰는 프로젝트.** pip로 패키지를 업데이트해도 프로젝트에 복사한 `scripts/tabulex.py`는 그대로 남는다. 프로젝트와 비공개 이력을 백업하고 [사본에서 교체와 복구](REVIEW-PILOT.ko.md)를 먼저 확인한다. `tabulex setup --dry-run`으로 변경 범위를 살펴본다.
 
-**소스에서 실행하기.** 실습과 사진 동호회 예제는 휠에 포함되지 않는다. [2.1.0 소스 압축 파일](https://github.com/juhyeonglee0409/tabulex/releases/tag/v2.1.0)을 받거나 아래 명령으로 소스를 내려받는다. 실습만 하려면 버전을 확인한 뒤 소스 폴더로 이동한다.
+**소스에서 실행하기.** 실습과 사진 동호회 예제는 휠에 포함되지 않는다. [2.1.1 소스 압축 파일](https://github.com/juhyeonglee0409/tabulex/releases/tag/v2.1.1)을 받거나 아래 명령으로 소스를 내려받는다. 실습만 하려면 버전을 확인한 뒤 소스 폴더로 이동한다.
 
 ```sh
 tabulex_dir="$(mktemp -d)"
-git clone --depth 1 --branch v2.1.0 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
+git clone --depth 1 --branch v2.1.1 https://github.com/juhyeonglee0409/tabulex "$tabulex_dir"
 python3 -m pip install PyYAML
 python3 "$tabulex_dir/tabulex.py" --version
 ```

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+- Read status documents once per check and reuse parsed events for review.
+- Build notifications without resolving the full list of private paths. Preserve every observed revision in private handoffs.
+- Recognize the exact managed 2.1.0 build for upgrade and rollback. Keep existing decisions and appointments.
+
 ## 2.1.0
 
 - Keep one reviewer per project across Codex, Claude Code and the local adapter format. Existing designations and approval records retain their meaning.

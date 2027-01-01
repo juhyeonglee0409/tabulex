@@ -60,6 +60,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -70,9 +71,10 @@ try:
 except ImportError:
     sys.exit("tabulex: PyYAML is missing. Install it: python3 -m pip install PyYAML")
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 HOME = "https://github.com/juhyeonglee0409/tabulex"
 FOLDER = "docs/decisions"
+VIEW = FOLDER + "/TABULEX-REVIEW.json"
 INACTIVE = "docs/decisions/inactive"  # proposals and decisions that lost their force
 EVIDENCE = "docs/evidence"  # raw output that a decision rests on, in one folder per decision
 ID = re.compile(r"DL_[A-Z0-9_]+?_(\d{8})_\d{3}[A-Z]?(?![A-Za-z0-9])")
@@ -150,6 +152,123 @@ TEXT = {
 }
 
 
+# Shared local primitives. No review, observation or application state.
+EVENT_RX = re.compile(r"[A-Za-z0-9_-]{8,80}")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def digest(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def fingerprint(value):
+    return digest(canonical(value).encode())
+
+
+def unique_json(text):
+    def pairs(items):
+        d = dict(items)
+        require(len(d) == len(items), "duplicate field")
+        return d
+    return json.loads(text, object_pairs_hook=pairs)
+
+
+def fields(value, needed, optional=()):
+    require(isinstance(value, dict) and set(needed) <= value.keys() <= set(needed) | set(optional),
+            "invalid fields; expected " + ", ".join(needed) + " (optional: " + ", ".join(optional) + ")")
+
+
+def text_field(s):
+    require(isinstance(s, str) and s.strip() and all(c.isprintable() for c in s), "expected one line of text")
+    return s
+
+
+def private_folder(root):
+    return root.parent / ".tabulex-private" / digest(os.fsencode(root))[:32]
+
+
+def path_guard(root, path):
+    rel = path.relative_to(root)
+    require(".." not in rel.parts, "unsafe path")
+    here = root
+    for part in rel.parts:
+        here /= part
+        require(not here.is_symlink(), "symbolic link in a managed path")
+    return path
+
+
+def write_atom(path, raw):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if isinstance(raw, Path):
+        # The file is staged on the same volume. Never replace a concurrent writer.
+        os.link(raw, path)
+        sync_directory(path.parent)
+        raw.unlink()
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        write_synced(tmp, raw)
+    try:
+        os.replace(tmp.name, path)
+        sync_directory(path.parent)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def checksums(files):
+    return {p: digest(raw) for p, raw in files.items()}
+
+
+def sync_directory(folder):
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def disk_hash(root, name):
+    p = path_guard(root, root / name)
+    if not p.exists():
+        return None
+    require(p.is_file(), "not a managed file: " + str(name))
+    return digest(p.read_bytes())
+
+
+def write_synced(stream, data, *, mode=None):
+    """Sync bytes before publication. The caller controls linking, replacement and rollback."""
+    stream.write(data)
+    stream.flush()
+    if mode is not None:
+        os.fchmod(stream.fileno(), mode)
+    os.fsync(stream.fileno())
+
+
+def day_of(stamp):
+    return stamp[:4] + "-" + stamp[4:6] + "-" + stamp[6:]
+
+
+@contextmanager
+def locked_directory(path, *, blocking=True):
+    """Hold an exclusive lock on a directory even if files inside it are renamed."""
+    import fcntl
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+        fcntl.flock(fd, flags)
+        yield
+    finally:
+        os.close(fd)
+
+
+# Documents and their public projections.
 class Loader(yaml.BaseLoader):
     """Read every value as text (YAML would turn 18:00 into 1080) and reject duplicate keys."""
 
@@ -204,26 +323,28 @@ class Report:
 
 
 def read(path):
-    """The text of a file, with or without a byte order mark. For any other encoding, see is_utf8."""
+    """The text of a file, with or without a byte order mark. For strict checks, see decode_document."""
     return path.read_text(encoding="utf-8-sig", errors="replace")
 
 
-def is_utf8(path):
+def decode_document(raw):
+    """Mirror read() including newline handling, and report invalid bytes from the same read."""
     try:
-        path.read_bytes().decode("utf-8")
+        text, valid = raw.decode("utf-8-sig"), True
     except UnicodeDecodeError:
-        return False
-    return True
+        text, valid = raw.decode("utf-8-sig", errors="replace"), False
+    return text.replace("\r\n", "\n").replace("\r", "\n"), valid
 
 
 def load_config(root):
     path = root / FOLDER / "config.yml"
     if not path.exists():
         raise SystemExit(f"tabulex: {path} not found. Run from the repository root or pass --root.")
-    if not is_utf8(path):
+    text, valid = decode_document(path.read_bytes())
+    if not valid:
         raise SystemExit(f"tabulex: {path}: {NOT_UTF8}")
     try:
-        config = yaml.load(read(path), Loader) or {}
+        config = yaml.load(text, Loader) or {}
     except yaml.YAMLError as error:
         raise SystemExit(f"tabulex: cannot read {path}: {error}")
     known = {"language": str, "owner": str, "status": str, "archive": str, "areas": list, "always-read": list,
@@ -377,9 +498,10 @@ def load(root, report):
     config, decisions = load_config(root), {}
     for path in record_files(root):
         try:
-            if not is_utf8(path):
+            text, valid = decode_document(path.read_bytes())
+            if not valid:
                 raise ValueError(NOT_UTF8)
-            meta, body = parse(read(path))
+            meta, body = parse(text)
             problems = field_errors(meta, body, path.stem, config["areas"], config["owner"], config["extended"],
                                     reviewed="trust-project" in config)
             if not problems and meta["id"] in decisions:
@@ -400,9 +522,10 @@ def archived_ids(root, config, report):
     if not path.exists():
         report.errors.append(f"config.yml: archive not found: {config['archive']}")
         return []
-    if not is_utf8(path):
+    text, valid = decode_document(path.read_bytes())
+    if not valid:
         report.errors.append(f"{config['archive']}: {NOT_UTF8}")
-    return re.findall(r"^## (DL_\w+)", read(path), re.M)
+    return re.findall(r"^## (DL_\w+)", text, re.M)
 
 
 def plain(text):
@@ -459,9 +582,10 @@ def load_extra(root, config, report):
                 report.errors.append(f"{path.name}: needs the extended form. Turn it on with init --extended")
             continue
         try:
-            if not is_utf8(path):
+            text, valid = decode_document(path.read_bytes())
+            if not valid:
                 raise ValueError(NOT_UTF8)
-            meta, body = parse(read(path))
+            meta, body = parse(text)
             problems = (study_errors if path.stem.startswith("RS") else release_errors)(meta, body, path.stem)
         except (ValueError, yaml.YAMLError) as error:
             problems = [str(error)]
@@ -866,15 +990,18 @@ def check_guides(root, config, decisions, archive, report, extra):
     guides, history = list(config.get("guides") or []), config.get("history-sections") or {}
     if config.get("status") and config["status"] not in guides:
         guides.append(config["status"])
+    status = None
     for name in guides:
         path = root / name
         if not path.exists():
             report.errors.append(f"config.yml: file not found: {name}")
             continue
-        if not is_utf8(path):
+        text, valid = decode_document(path.read_bytes())
+        if name == config.get("status"):
+            status = text, valid
+        if not valid:
             report.errors.append(f"{name}: {NOT_UTF8}")
             continue
-        text = read(path)
         for title in history.get(name, []):
             if not re.search(rf"^##? {re.escape(title)}", text, re.M):
                 report.errors.append(f"config.yml: {name} has no history section '{title}'")
@@ -897,6 +1024,7 @@ def check_guides(root, config, decisions, archive, report, extra):
             for ref in SHORT_ID.findall(line):
                 report.errors.append(f"{name}:{number}: use the full id instead of {ref}")
     check_other_files(root, config, guides, decisions, archive, report)
+    return status
 
 
 def check_other_files(root, config, guides, decisions, archive, report):
@@ -936,12 +1064,9 @@ def git(root, *args):
         raise SystemExit("tabulex: git is not installed")
 
 
-def check_status(root, config, report):
+def check_status(root, name, text, report):
     """Warn when the status page has grown long or was left behind while work went on."""
-    name = config.get("status")
-    if not name or not (root / name).exists():
-        return
-    size = len(read(root / name))
+    size = len(text)
     if size > PAGE_LIMIT:
         report.warnings.append(f"{name}: {size:,} characters, over {PAGE_LIMIT:,}. Take out finished work and move details to other documents")
     if git(root, "status", "--porcelain", "--", name).stdout.strip():
@@ -952,12 +1077,10 @@ def check_status(root, config, report):
         report.warnings.append(f"{name}: not updated for {days} days while other work was committed. Check that it is still true")
 
 
-def check_state(root, config, decisions, report):
+def check_state(text, config, decisions, report):
     """Block a status page that does not say whether the project is still running. Warn when it is time to ask again."""
     name = config.get("status")
-    if not name or not (root / name).exists() or not is_utf8(root / name):
-        return
-    text = COMMENT.sub("", read(root / name))
+    text = COMMENT.sub("", text)
     found = STATE.search(re.split(r"^## ", text, maxsplit=1, flags=re.M)[0])
     if not found:
         report.errors.append(f"{name}: does not say above the first ## heading whether the project is still running. "
@@ -1091,6 +1214,160 @@ def compare(root, base, config, decisions, report, extra, exact=False):
         report.notes.append(f"moved to another area since {base}: " + ", ".join(moved))
 
 
+# Format supplied verdicts and evidence labels without opening a private ledger.
+# Historical support for a particular inherited text. It never substitutes for a vote.
+BASIS = {
+    "matched": ("matched", "내용 확인"),
+    "scoped": ("limited scope", "해당 범위 한정"),
+    "partial": ("partial", "일부 확인"),
+    "documented": ("documented, approval unconfirmed", "문서 확인·승인 근거 미확인"),
+    "relayed": ("relayed, approval unconfirmed", "전달 확인·승인 근거 미확인"),
+    "unconfirmed": ("unconfirmed", "승인 근거 미확인"),
+}
+
+
+def source_note(item, config):
+    if "evidence" in item:
+        return " · 비공개 원문 연결" if config.get("language") == "ko" else " · private evidence attached"
+    if "unavailable" in item:
+        return " · 원문 미확보" if config.get("language") == "ko" else " · original unavailable"
+    return ""
+
+
+def describe(verdict, config):
+    if config.get("language") == "ko":
+        return {"operator": "사용자 결정 · 신뢰세션 확인 · 사용자 인용 생략", "session": "신뢰세션 결정",
+                "reject": "기각", "propose": "제안", "unknown": "미확정"}[verdict]
+    return {"operator": "Operator decision attested by trusted session · no quote here",
+            "session": "Trusted session decision", "reject": "Rejected", "propose": "Proposal",
+            "unknown": "Unsettled"}[verdict]
+
+
+def project_item(r, config):
+    it = r["item"]
+    k, v = it["id"], r["verdict"]
+    kr = config.get("language") == "ko"
+    status = {"operator": "accepted", "session": "accepted", "reject": "rejected",
+              "propose": "proposed", "unknown": "proposed"}[v]
+    if r.get("next"):
+        status = "superseded by " + r["next"]
+    elif r.get("retired"):
+        status = "deprecated"
+    elif r.get("held"):
+        status = "suspended"
+    meta = {"id": k, "date": day_of(ID.fullmatch(k)[1]), "status": status,
+            "decision-makers": config["owner"] if v == "operator" else ("신뢰세션" if kr else "Trusted session"),
+            "area": it["area"], "scope": it["scope"], "rule": [it["rule"]]}
+    if r.get("previous"):
+        meta["supersedes"] = [r["previous"]]
+    # Render one independently decided obligation per file. Private evidence stays outside Git.
+    lines = ["---"]
+    for name, value in meta.items():
+        if isinstance(value, list):
+            lines.extend([name + ":", *("  - " + canonical(x) for x in value)])
+        else:
+            lines.append(name + ": " + canonical(value))
+    lines.extend(["---", "", "# " + it["title"], "", CONTEXT, "", describe(v, config) + source_note(it, config) + "."])
+    if v == "operator":
+        lines.append("원문 없음" if kr else "No quote on record")
+    if status == "deprecated":
+        lines.extend(["", "## 폐기 이유" if kr else "## Why it was dropped", "",
+                      "신뢰세션이 종료했어요." if kr else "Retired by the trusted session."])
+    if v == "reject":
+        lines.extend(["", "## 거절 이유" if kr else "## Why it was rejected", "",
+                      "신뢰세션 기각. 별도 설명은 선택 사항이에요." if kr else "Rejected by the trusted session. Rationale optional."])
+    raw = "\n".join(lines) + "\n"
+    parsed, body = parse(raw)
+    issues = field_errors(parsed, body, k, config["areas"], config["owner"], config["extended"], reviewed=True)
+    require(not issues and parsed == meta, "invalid projection: " + " | ".join(issues))
+    d = Decision(meta, body)
+    d.folder = d.home
+    return d, raw.encode()
+
+
+def projected_record(d, config):
+    """Recognize only the exact public form when comparing new records with a Git base."""
+    if len(d.get("rule")) != 1 or len(d.get("supersedes")) > 1:
+        return False
+    item = dict(id=d.id, area=d.meta["area"], scope=d.meta["scope"], title=d.title, rule=d.get("rule")[0])
+    for vote in ("session", "operator"):
+        for field in ("", "unavailable", "evidence"):
+            row = dict(verdict=vote, item={**item, **({field: True} if field else {})})
+            if d.get("supersedes"):
+                row["previous"] = d.get("supersedes")[0]
+            if project_item(row, config)[0] == d:
+                return True
+    return False
+
+
+def basis_footer(d, config):
+    """Annotate active inherited rows without exposing private audit locators."""
+    if config.get("_compact_basis"):
+        return ""
+    marks = config.get("_basis", {})
+    rows = config.get("_inheritance", {}).get(d.id, [])
+    visible = [(i, marks.get(f"{d.id}#{i}")) for i, r in enumerate(rows, 1)
+               if r["state"] == "active" and r["verdict"] == "inherited"]
+    if not any(v for _, v in visible):
+        return ""
+    ko = config.get("language") == "ko"
+    groups = {}
+    for i, entry in visible:
+        if entry:
+            groups.setdefault(BASIS[entry["finding"]][int(ko)], []).append(f"#{i}")
+    title = "과거 승인 근거" if ko else "Past approval evidence"
+    if len(groups) == 1 and len(next(iter(groups.values()))) == len(rows):
+        return "<br>" + title + " · " + next(iter(groups))
+    return "<br>" + title + " · " + " / ".join(", ".join(ids) + " " + label for label, ids in groups.items())
+
+
+def authority_label(rec, ko):
+    if rec["verdict"] == "inherited":
+        return "승계" if ko else "Inherited"
+    cfg = {"language": "ko" if ko else "en"}
+    label = describe(rec["verdict"], cfg)
+    if rec["verdict"] == "operator" or rec.get("evidence"):
+        label += source_note(rec if rec.get("evidence") else {"unavailable": True}, cfg)
+    return label
+
+
+def basis_intro(ko, area, config):
+    lines = authority_intro(ko, area)
+    if config.get("_basis") and config.get("_compact_basis"):
+        lines[-1] = ("> 승계 범위 유지. 과거 승인 근거는 handoff 참조. 미확인은 보류가 아니다." if ko else
+                     "> Keep inherited scope. See handoff for past approvals. Unconfirmed is not held.")
+    elif config.get("_basis"):
+        lines[-1] = ("> 승계는 기존 범위에서 유효하다. 과거 승인 근거는 별도다. 미확인은 보류가 아니다." if ko else
+                     "> Inherited rules retain their scope. Historical findings grant no authority. Unconfirmed does not mean held.")
+    return lines
+
+
+def authority_intro(ko, area):
+    prefix = "../" if area else ""
+    if ko:
+        return [f"> 자동 생성 파일이다. 직접 고치지 않는다. [변경 방법]({prefix}README.md)",
+                "> [현재 규칙](../CURRENT.md)과 함께 적용한다." if area else
+                "> 이 규칙과 참조 문서는 유효하다. 이유 확인과 변경 제안에만 결정 파일을 연다.",
+                "> 승계는 기존 범위에 한한다. 과거 승인 미확인. 새 권한과 제한을 부여하지 않는다."]
+    return [f"> This file is generated. Do not edit. [Changes]({prefix}README.md)",
+            "> Apply with [CURRENT](../CURRENT.md)." if area else
+            "> These rules and their references apply. Read decisions only for reasons or proposed changes.",
+            "> Inherited. Keep existing scope. No new rights or limits. Past approval unverified."]
+
+
+def displayed_rules(d, config):
+    original = d.get("rule")
+    rows = config.get("_inheritance", {}).get(d.id)
+    if rows is None:
+        return original, ""
+    require([digest(s.encode()) for s in original] == [r["hash"] for r in rows], "wrong inherited text")
+    ko = config.get("language") == "ko"
+    visible = [(n, r) for n, r in enumerate(rows, 1) if r["state"] == "active"]
+    if len(visible) == len(rows) and all(r["verdict"] == "inherited" for r in rows):
+        return original, authority_label(rows[0], ko)
+    return [f"[#{n} · {authority_label(r, ko)}] " + original[n-1] for n, r in visible], ""
+
+
 def render_area(config, decisions, area, up=""):
     text, out = TEXT[config.get("language") or "en"], []
     rows = in_force(decisions, area)
@@ -1158,29 +1435,13 @@ def leftovers(root, pages):
     """Generated area pages that no longer belong to an area."""
     generated = tuple(TEXT[x]["intro"][0].split(".")[0] for x in TEXT)
     for path in sorted((root / FOLDER / "areas").glob("*.md")):
-        if unicodedata.normalize("NFC", f"areas/{path.name}") not in pages and any(x in read(path) for x in generated):
-            yield path
+        if unicodedata.normalize("NFC", f"areas/{path.name}") not in pages:
+            text = read(path)
+            if any(x in text for x in generated):
+                yield path
 
 
-def build(root):
-    report = Report()
-    root = root.resolve()
-    config = load_config(root)
-    if "trust-project" in config or private_folder(root).exists():
-        try:
-            import fcntl
-            fd = os.open(root / FOLDER, os.O_RDONLY)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                config = load_config(root)
-                b = book_for(root, config)
-                require(b, "review state missing")
-                report.notes.append("Review projection " + canonical(project(root, b, config)))
-            finally:
-                os.close(fd)
-        except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
-            report.errors.append(str(exc))
-        return report
+def build_documents(root, report):
     config, decisions = load(root, report)
     if not report.errors:
         pages = render(config, decisions)
@@ -1196,6 +1457,12 @@ def build(root):
             path.write_text(text, encoding="utf-8")
         report.notes.append(f"{', '.join(pages)} written from {len(decisions)} decisions")
     return report
+
+
+def record_map(root):
+    for p in (FOLDER, INACTIVE, FOLDER + "/areas"):
+        path_guard(root, root / p)
+    return {p.relative_to(root).as_posix(): digest(path_guard(root, p).read_bytes()) for p in record_files(root)}
 
 
 def document_paths(root):
@@ -1244,55 +1511,22 @@ def shared_pages(root, config, report):
     return {k[len(FOLDER)+1:]: raw.decode("utf-8") for k, raw in files.items()}
 
 
-def projected_record(d, config):
-    """Recognize only the exact public form when comparing new records with a Git base."""
-    if len(d.get("rule")) != 1 or len(d.get("supersedes")) > 1:
-        return False
-    item = dict(id=d.id, area=d.meta["area"], scope=d.meta["scope"], title=d.title, rule=d.get("rule")[0])
-    for vote in ("session", "operator"):
-        for field in ("", "unavailable", "evidence"):
-            row = dict(verdict=vote, item={**item, **({field: True} if field else {})})
-            if d.get("supersedes"):
-                row["previous"] = d.get("supersedes")[0]
-            if project_item(row, config)[0] == d:
-                return True
-    return False
-
-
-def check(root, base=None, exact=False, *, documents=False, authority=False):
-    require(not (documents and authority), "select one check mode")
-    report = Report()
-    shared = None
-    if documents:
-        root = root.resolve(strict=True)
-        document_paths(root)
-        report.notes.append("DOCUMENTS ONLY. Authority NOT checked. Original events NOT checked.")
-    config, decisions = load(root, report)
-    if authority:
-        require("trust-project" in config, "authority check requires a bound project")
-    if documents:
-        config["_documents"] = True
-        shared = shared_pages(root, config, report)
-    elif "trust-project" in config or private_folder(root.resolve()).exists():
-        book = trusted_check(root.resolve(), config)
-        report.notes.append("LOCAL LEDGER. Checked recorded history against local files. Original events NOT checked.")
-        if book and read_only(book):
-            report.notes.append("READ-ONLY RESTORE OR TRANSFER. No ruling authority is active here.")
-    return document_report(root, config, decisions, report, base, exact, documents, shared)
-
-
-def document_report(root, config, decisions, report, base=None, exact=False, documents=False, shared=None):
+def document_report(root, config, decisions, report, base=None, exact=False, documents=False, shared=None,
+                    *, advisory):
     archive = archived_ids(root, config, report)
     extra = load_extra(root, config, report)
     check_links(root, decisions, archive, report, extra)
     check_evidence(root, decisions, report, extra)
-    check_guides(root, config, decisions, archive, report, extra)
+    status = check_guides(root, config, decisions, archive, report, extra)
     if config["extended"]:
         check_extra(root, decisions, extra, report)
-    if not documents:
-        research_advisory(root.resolve(), report)
-    check_status(root, config, report)
-    check_state(root, config, decisions, report)
+    if advisory is not None:
+        advisory(root.resolve(), report)
+    if status is not None:
+        text, valid = status
+        check_status(root, config["status"], text, report)
+        if valid:
+            check_state(text, config, decisions, report)
     if base:
         compare(root, base, config, decisions, report, extra, exact)
     else:
@@ -1326,13 +1560,7 @@ def document_report(root, config, decisions, report, base=None, exact=False, doc
     return report
 
 
-def impact(root, key):
-    """The records that rest on this one, as indented lines, and what else to look at."""
-    report = Report()
-    config, decisions = load(root, report)
-    decisions = {**decisions, **load_extra(root, config, report)}
-    if isinstance(key, str) and R_REF.fullmatch(key):
-        return impact_research(root.resolve(), key, report, decisions)
+def document_impact(root, key, config, decisions, report):
     if key not in decisions:
         raise SystemExit(f"tabulex: no decision to read with this id: {key}")
     resting, below, queue = {}, {}, [key]
@@ -1384,6 +1612,58 @@ def impact(root, key):
     files = sorted(x for x in files if x and Path(x).stem not in decisions and not any(x == y or x.startswith(f"{y}/") for y in past))
     if files:
         report.notes.append(f"also cited in: {', '.join(files)}")
+    return [text for _, _, text in found]
+
+
+# Commands select the document, ledger and research paths here.
+def build(root):
+    report = Report()
+    root = root.resolve()
+    config = load_config(root)
+    if "trust-project" in config or private_folder(root).exists():
+        try:
+            with locked_directory(root / FOLDER):
+                config = load_config(root)
+                b = book_for(root, config)
+                require(b, "review state missing")
+                report.notes.append("Review projection " + canonical(project(root, b, config)))
+        except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
+            report.errors.append(str(exc))
+        return report
+    return build_documents(root, report)
+
+
+def check(root, base=None, exact=False, *, documents=False, authority=False):
+    require(not (documents and authority), "select one check mode")
+    report = Report()
+    shared = None
+    if documents:
+        root = root.resolve(strict=True)
+        document_paths(root)
+        report.notes.append("DOCUMENTS ONLY. Authority NOT checked. Original events NOT checked.")
+    config, decisions = load(root, report)
+    if authority:
+        require("trust-project" in config, "authority check requires a bound project")
+    if documents:
+        config["_documents"] = True
+        shared = shared_pages(root, config, report)
+    elif "trust-project" in config or private_folder(root.resolve()).exists():
+        book = trusted_check(root.resolve(), config)
+        report.notes.append("LOCAL LEDGER. Checked recorded history against local files. Original events NOT checked.")
+        if book and read_only(book):
+            report.notes.append("READ-ONLY RESTORE OR TRANSFER. No ruling authority is active here.")
+    return document_report(root, config, decisions, report, base, exact, documents, shared,
+                           advisory=None if documents else research_advisory)
+
+
+def impact(root, key):
+    """The records that rest on this one, as indented lines, and what else to look at."""
+    report = Report()
+    config, decisions = load(root, report)
+    decisions = {**decisions, **load_extra(root, config, report)}
+    if isinstance(key, str) and R_REF.fullmatch(key):
+        return impact_research(root.resolve(), key, report, decisions)
+    lines = document_impact(root, key, config, decisions, report)
     if "trust-project" in config:
         b = book_for(root.resolve(), config)
         if key in b.get("inheritance", {}):
@@ -1394,7 +1674,7 @@ def impact(root, key):
             report.notes.append("reviewed versions: " + " -> ".join(
                 x["id"] + " (" + x["state"] + ", " + x["origin"] + ")" for x in tree["members"]))
             report.notes.append("review events: " + " -> ".join(x["kind"] for x in tree["steps"]))
-    return report, [text for _, _, text in found]
+    return report, lines
 
 
 def extend(root):
@@ -1465,7 +1745,7 @@ def populate(root, templates, language, extended):
         raise SystemExit(f"tabulex: already there: {', '.join(taken)}. Nothing was changed. "
                          f"Move them or set up by hand. For an old decision log, see {HOME}/blob/main/RULES.md#moving-from-an-old-log")
     for name in entry:
-        if (root / name).exists() and not is_utf8(root / name):
+        if (root / name).exists() and not decode_document((root / name).read_bytes())[1]:
             raise SystemExit(f"tabulex: {name}: {NOT_UTF8}. Nothing was changed")
     for name, path in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1506,7 +1786,6 @@ def add_to(path, text):
 # Optional private review mode. No remote transport, model call, or semantic gate.
 # Content authority belongs to the designated session. We check event routing,
 # the target revision and reproducibility of the resulting files.
-VIEW = FOLDER + "/TABULEX-REVIEW.json"
 
 # Message addresses and excerpts. These records are evidence, never a verdict.
 # The scanner retains addresses only. Resolution reopens and pins every selected row.
@@ -1561,9 +1840,7 @@ def install_private(path, raw):
     """Publish once by linking a fully written sibling. Never replace an existing file."""
     with tempfile.NamedTemporaryFile(dir=path.parent) as tmp:
         os.fchmod(tmp.fileno(), 0o600)
-        tmp.write(raw)
-        tmp.flush()
-        os.fsync(tmp.fileno())
+        write_synced(tmp, raw)
         os.link(tmp.name, path)
     sync_directory(path.parent)
 
@@ -1597,7 +1874,7 @@ def validate_snapshot(root, b):
            "destination is not the same bound project or has invalid records")
     check_history(b, config)
     verified_projection(root, b, config)
-    document_report(root, config, decisions, report)
+    document_report(root, config, decisions, report, advisory=research_advisory)
     insist(not report.errors, "the shared documents failed validation")
     for token, item in b["drafts"].items():
         require(fingerprint([b["project"], item]) == token, "draft mismatch")
@@ -1837,10 +2114,7 @@ def finish_transfer(root, b, args, rec):
         return
     insist(old != root and args.transfer_from.resolve(strict=True) == old
            and rec["action"].get("transfer_from") == str(old), "wrong source checkout for transfer")
-    import fcntl
-    fd = os.open(path_guard(old, old / FOLDER), os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with locked_directory(path_guard(old, old / FOLDER), blocking=False):
         protected(old_file.parent)
         protected(old_file)
         prior = book_for(old, load_config(old))
@@ -1853,41 +2127,57 @@ def finish_transfer(root, b, args, rec):
             # Disable the former writer before enabling the successor. A retry uses the same event.
             store_book(old, dict(prior, departed=departure))
         store_book(root, b)
-    finally:
-        os.close(fd)
+
+
+def action_rows(path, start, end=None, *, check=require):
+    """Yield offsets and bytes. Ignore an unfinished live tail, reject an incomplete fixed range."""
+    with path.open("rb") as stream:
+        stream.seek(start)
+        while end is None or stream.tell() < end:
+            pos = stream.tell()
+            raw = stream.readline()
+            if not raw.endswith(b"\n"):
+                check(end is None, "invalid source boundary")
+                return
+            stop = stream.tell()
+            check(end is None or stop <= end, "invalid source boundary")
+            yield pos, stop, raw
+
+
+def codex_marker(p):
+    """First line of a completed native exec only. The caller chooses how to handle invalid JSON."""
+    if (p.get("type"), p.get("status"), p.get("name")) == ("custom_tool_call", "completed", "exec"):
+        line = p.get("input", "").partition("\n")[0]
+        if line.startswith(MARKER.decode()):
+            return line[len(MARKER):]
+
+
+def gap_actions(log, path, start, end):
+    if log["service"] != "Codex":
+        for rec in agent_actions(log, path, start, end):
+            yield rec["action"]
+        return
+    for _, _, raw in action_rows(path, start, end, check=insist):
+        if MARKER in raw:
+            row = unique_json(raw)
+            if row.get("type") == "response_item":
+                payload = codex_marker(row.get("payload", {}))
+                if payload is not None:
+                    yield unique_json(payload)
 
 
 def check_gap(path, start, end, project, mark):
     """Stale backups must not silently skip later rulings in the original journal."""
     log = actor_log(path)
-    if log["service"] != "Codex":
-        for rec in agent_actions(log, path, start, end):
-            action = rec["action"]
-            if action.get("op") == "resume" and (action.get("ticket") == mark["ticket"]
-                                                or action.get("root") == mark["root"]):
-                continue
-            insist(action.get("project") != project or action.get("op") not in ("decide", "handover", "resume"),
-                   "the source contains another project ruling")
-        return
-    with path.open("rb") as f:
-        f.seek(start)
-        while f.tell() < end:
-            row = f.readline()
-            insist(row and row.endswith(b"\n") and f.tell() <= end, "invalid source boundary")
-            if MARKER not in row:
-                continue
-            entry = unique_json(row)
-            p = entry.get("payload", {})
-            if (entry.get("type") == "response_item" and p.get("type") == "custom_tool_call"
-                    and p.get("status") == "completed" and p.get("name") == "exec"):
-                line = p.get("input", "").partition("\n")[0]
-                if line.startswith(MARKER.decode()):
-                    action = unique_json(line[len(MARKER):])
-                    if action.get("op") == "resume" and (action.get("ticket") == mark["ticket"]
-                                                        or action.get("root") == mark["root"]):
-                        continue  # A failed attempt for this same restoration can be corrected.
-                    insist(action.get("project") != project or action.get("op") not in ("decide", "handover", "resume"),
-                           "the source contains another project ruling. Check for a later backup")
+    message = "the source contains another project ruling"
+    if log["service"] == "Codex":
+        message += ". Check for a later backup"
+    for action in gap_actions(log, path, start, end):
+        if action.get("op") == "resume" and (action.get("ticket") == mark["ticket"]
+                                            or action.get("root") == mark["root"]):
+            continue  # A failed attempt for this same restoration can be corrected.
+        insist(action.get("project") != project or action.get("op") not in ("decide", "handover", "resume"),
+               message)
 
 
 def resume_ledger(root, b, args):
@@ -1969,9 +2259,8 @@ def paste_payload(blocks):
         return match[2]
 
 
-def event_content(log, raw, *, paste=False):
+def event_content(log, row, *, paste=False):
     """Only native dialogue and process envelopes, never a summary or tool payload as human speech."""
-    row = json.loads(raw)
     if not isinstance(row, dict):
         return None
     if log["service"].startswith("agent/"):
@@ -2060,9 +2349,10 @@ def locate(query):
             pos, at = at, at + len(raw)
             if n < first or not raw.endswith(b"\n"):
                 continue
+            row = json.loads(raw)
             if n > 1 and log["service"] == "Codex" and b'"session_meta"' in raw[:120]:
-                require(json.loads(raw).get("type") != "session_meta", "another session header")
-            if not (evt := event_content(log, raw, paste=query.get("pastes", False))):
+                require(row.get("type") != "session_meta", "another session header")
+            if not (evt := event_content(log, row, paste=query.get("pastes", False))):
                 continue
             role, mid, when, body = evt
             if role in ("call", "result"):
@@ -2098,7 +2388,7 @@ def fetch_event(log, addr, role):
             require(f.read(1) == b"\n", "offset is not a record boundary")
         raw = f.readline()
     require(raw.endswith(b"\n") and digest(raw) == addr["sha256"], "record missing or changed")
-    evt = event_content(log, raw, paste=role == "paste")
+    evt = event_content(log, json.loads(raw), paste=role == "paste")
     require(evt and address(log, at, raw, evt) == addr, "native event mismatch")
     stamp(evt[2])
     return evt[3]
@@ -2300,77 +2590,6 @@ def shared_topics(snapshot):
 MARKER = b"// TABULEX "
 REVIEW_COMMANDS = ("bind", "capture", "inbox", "decide", "handover", "trail", "pending") + SOURCE_TOOLS + ("handoff", "lineage", "inventory", "inherit-plan", "inheritance", "basis-plan", "roles-plan", "roles", "relay-search") + TRANSFER
 UUID_RX = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
-EVENT_RX = re.compile(r"[A-Za-z0-9_-]{8,80}")
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def canonical(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
-def digest(payload):
-    return hashlib.sha256(payload).hexdigest()
-
-
-def fingerprint(value):
-    return digest(canonical(value).encode())
-
-
-def unique_json(text):
-    def pairs(items):
-        d = dict(items)
-        require(len(d) == len(items), "duplicate field")
-        return d
-    return json.loads(text, object_pairs_hook=pairs)
-
-
-def fields(value, needed, optional=()):
-    require(isinstance(value, dict) and set(needed) <= value.keys() <= set(needed) | set(optional),
-            "invalid fields; expected " + ", ".join(needed) + " (optional: " + ", ".join(optional) + ")")
-
-
-def text_field(s):
-    require(isinstance(s, str) and s.strip() and all(c.isprintable() for c in s), "expected one line of text")
-    return s
-
-
-def private_folder(root):
-    return root.parent / ".tabulex-private" / digest(os.fsencode(root))[:32]
-
-
-def path_guard(root, path):
-    rel = path.relative_to(root)
-    require(".." not in rel.parts, "unsafe path")
-    here = root
-    for part in rel.parts:
-        here /= part
-        require(not here.is_symlink(), "symbolic link in a managed path")
-    return path
-
-
-def write_atom(path, raw):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if isinstance(raw, Path):
-        # The file is staged on the same volume. Never replace a concurrent writer.
-        os.link(raw, path)
-        sync_directory(path.parent)
-        raw.unlink()
-        return
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(raw)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    try:
-        os.replace(tmp.name, path)
-        sync_directory(path.parent)
-    finally:
-        Path(tmp.name).unlink(missing_ok=True)
-
-
 def store_book(root, b):
     file = path_guard(root.parent, private_folder(root) / "book.json")
     write_atom(file, canonical(dict(book=b, checksum=fingerprint(b))).encode() + b"\n")
@@ -2389,12 +2608,6 @@ def book_for(root, config):
             "review history, project or binding mismatch")
     check_history(b, config)
     return b
-
-
-def record_map(root):
-    for p in (FOLDER, INACTIVE, FOLDER + "/areas"):
-        path_guard(root, root / p)
-    return {p.relative_to(root).as_posix(): digest(path_guard(root, p).read_bytes()) for p in record_files(root)}
 
 
 # The existing Codex identity remains byte-for-byte compatible. Other identities
@@ -2487,12 +2700,10 @@ def portable_event(log, row):
     return None
 
 
-def human_record(log, raw):
-    """Return (address, body, blocks). A tool result or a quote cannot designate a reviewer."""
-    event = event_content(log, raw)
+def human_record(log, row, event):
+    """Only native user speech, checked against the original blocks of this exact event."""
     if not event or event[0] != "user":
         return None
-    row = unique_json(raw)
     service = log["service"]
     if service == "Claude":
         body = row["message"]["content"]
@@ -2506,58 +2717,61 @@ def human_record(log, raw):
     return event[1], event[3], blocks
 
 
+def action_record(action, start, stop, when, call, proof, grant):
+    return dict(action=action, at=start, end=stop, timestamp=when,
+                call=text_field(call), hash=proof, grant=grant)
+
+
 def agent_actions(log, path, start, end=None, grant=None):
     """Normalize completed host actions without copying or rewriting the source log."""
     source = None
     pending = {}
-    with path.open("rb") as stream:
-        stream.seek(start)
-        while end is None or stream.tell() < end:
-            pos = stream.tell()
-            raw = stream.readline()
-            if not raw or not raw.endswith(b"\n"):
-                require(end is None, "invalid source boundary")
-                break
-            require(end is None or stream.tell() <= end, "invalid source boundary")
-            row = unique_json(raw)
-            require(not pos or row.get("type") not in ("tabulex_session","session_meta"), "multiple headers")
-            if log["service"] == "Claude":
-                if "sessionId" in row:
-                    require(row["sessionId"] == log["thread"], "foreign record")
-            elif pos:
-                require(row.get("agent") == log["service"][6:] and row.get("session") == log["thread"],
-                        "foreign record")
-            event = event_content(log, raw)
-            if not event:
+    for pos, stop, raw in action_rows(path, start, end):
+        row = unique_json(raw)
+        require(not pos or row.get("type") not in ("tabulex_session","session_meta"), "multiple headers")
+        if log["service"] == "Claude":
+            if "sessionId" in row:
+                require(row["sessionId"] == log["thread"], "foreign record")
+        elif pos:
+            require(row.get("agent") == log["service"][6:] and row.get("session") == log["thread"],
+                    "foreign record")
+        event = event_content(log, row)
+        if not event:
+            continue
+        role, call, when, body = event
+        if role == "user":
+            if grant and human_record(log, row, event) and call == grant:
+                require(not source, "ambiguous user reference")
+                source = dict(at=pos, id=grant, sha256=digest(raw))
+            continue
+        if log["service"] == "Claude":
+            if role == "call" and body.get("name") == "Bash":
+                line = body["input"]["command"].partition("\n")[0]
+                if line.startswith("# TABULEX "):
+                    require(call not in pending, "duplicate tool invocation")
+                    pending[call] = (pos, raw, line[10:], source)
                 continue
-            role, call, when, body = event
-            if role == "user":
-                if grant and human_record(log, raw) and call == grant:
-                    require(not source, "ambiguous user reference")
-                    source = dict(at=pos, id=grant, sha256=digest(raw))
+            if role != "result" or call not in pending:
                 continue
-            if log["service"] == "Claude":
-                if role == "call" and body.get("name") == "Bash":
-                    line = body["input"]["command"].partition("\n")[0]
-                    if line.startswith("# TABULEX "):
-                        require(call not in pending, "duplicate tool invocation")
-                        pending[call] = (pos, raw, line[10:], source)
-                    continue
-                if role != "result" or call not in pending:
-                    continue
-                pos, invocation, payload, linked = pending.pop(call)
-                if body.get("is_error", False) is not False or row.get("isApiErrorMessage"):
-                    continue
-                proof = fingerprint([digest(invocation), digest(raw)])
-            else:
-                if role != "call" or body["name"] != "tabulex" or not body["input"].startswith(MARKER.decode()):
-                    continue
-                payload = body["input"].partition("\n")[0][len(MARKER):]
-                linked, proof = source, digest(raw)
-            action = unique_json(payload)
-            require(isinstance(action, dict), "invalid action")
-            yield dict(action=action, at=pos, end=stream.tell(), timestamp=when,
-                       call=text_field(call), hash=proof, grant=linked)
+            pos, invocation, payload, linked = pending.pop(call)
+            if body.get("is_error", False) is not False or row.get("isApiErrorMessage"):
+                continue
+            proof = fingerprint([digest(invocation), digest(raw)])
+        else:
+            if role != "call" or body["name"] != "tabulex" or not body["input"].startswith(MARKER.decode()):
+                continue
+            payload = body["input"].partition("\n")[0][len(MARKER):]
+            linked, proof = source, digest(raw)
+        action = unique_json(payload)
+        require(isinstance(action, dict), "invalid action")
+        yield action_record(action, pos, stop, when, call, proof, linked)
+
+
+def owner_message(log, row, pos, raw):
+    """Normalize one candidate. Never skip back to an earlier owner when it fails."""
+    human = human_record(log, row, event_content(log, row))
+    if human and not human[1].lstrip().startswith(("<", "# Files ")):
+        return dict(id=text_field(human[0]), at=pos, sha256=digest(raw)), human[1], human[2]
 
 
 def adapter_user(log, path):
@@ -2576,10 +2790,7 @@ def adapter_user(log, path):
                 content = row.get("message", {}).get("content")
                 if isinstance(content, list) and content and all(x.get("type") == "tool_result" for x in content):
                     continue
-            last = None
-            human = human_record(log, raw)
-            if human and not human[1].lstrip().startswith(("<", "# Files ")):
-                last = (dict(id=text_field(human[0]), at=pos, sha256=digest(raw)), human[1], human[2])
+            last = owner_message(log, row, pos, raw)
     need(last, "Require the latest direct owner message.")
     return last
 
@@ -2605,39 +2816,30 @@ def read_action(path, name, start, grant=None):
         return matches[0]
     result = None
     source = None
-    with path.open("rb") as f:
-        f.seek(start)
-        while True:
-            pos = f.tell()
-            raw = f.readline()
-            if not raw or not raw.endswith(b"\n"):
-                break
-            if (MARKER not in raw and (not grant or grant.encode() not in raw)
-                    and b'"session_meta"' not in raw[:120]):
-                continue
-            row = json.loads(raw)
-            require(row.get("type") != "session_meta" or pos == 0, "multiple session headers")
-            if row.get("type") != "response_item":
-                continue
-            p = row["payload"]
-            if grant and p.get("id") == grant and user_evidence(p):
-                require(not source, "ambiguous user reference")
-                source = {"id": grant, "sha256": digest(raw), "at": pos}
-            if (p.get("type"), p.get("status"), p.get("name")) != ("custom_tool_call", "completed", "exec"):
-                continue
-            line = p.get("input", "").partition("\n")[0]
-            if not line.startswith(MARKER.decode()):
-                continue
-            try:
-                data = unique_json(line[len(MARKER):])
-            except ValueError:
-                continue
-            if not isinstance(data, dict) or data.get("event") != name:
-                continue
-            require(not result, "duplicate event marker")
-            require(not grant or source and source["at"] < pos, "missing preceding user designation")
-            result = {"action": data, "at": pos, "end": f.tell(), "timestamp": row["timestamp"],
-                      "call": text_field(p["call_id"]), "hash": digest(raw), "grant": source}
+    for pos, stop, raw in action_rows(path, start):
+        if (MARKER not in raw and (not grant or grant.encode() not in raw)
+                and b'"session_meta"' not in raw[:120]):
+            continue
+        row = json.loads(raw)
+        require(row.get("type") != "session_meta" or pos == 0, "multiple session headers")
+        if row.get("type") != "response_item":
+            continue
+        p = row["payload"]
+        if grant and p.get("id") == grant and user_evidence(p):
+            require(not source, "ambiguous user reference")
+            source = {"id": grant, "sha256": digest(raw), "at": pos}
+        payload = codex_marker(p)
+        if payload is None:
+            continue
+        try:
+            data = unique_json(payload)
+        except ValueError:
+            continue
+        if not isinstance(data, dict) or data.get("event") != name:
+            continue
+        require(not result, "duplicate event marker")
+        require(not grant or source and source["at"] < pos, "missing preceding user designation")
+        result = action_record(data, pos, stop, row["timestamp"], p["call_id"], digest(raw), source)
     require(result, "no matching completed call in the designated session; no change")
     return result
 
@@ -2820,10 +3022,6 @@ def freeze(b):
     if linked := packet_refs(b, items):
         result["evidence"] = linked
     return result
-
-
-def day_of(stamp):
-    return stamp[:4] + "-" + stamp[4:6] + "-" + stamp[6:]
 
 
 def last_action(row):
@@ -3083,16 +3281,37 @@ def previous_relays(b):
                         yield step["via"]
 
 
+def record_plan(b, kind, entries, **details):
+    """Keep existing wire formats. Inheritance pins the first offset outside the hash."""
+    epoch = b["epochs"][-1]
+    require(kind in ("inherit", "roles", "basis"), "unknown plan kind")
+    plan = dict(project=b["project"], generation=epoch["generation"], entries=entries, **details)
+    offset = Path(epoch["source"]).stat().st_size
+    if kind == "inherit":
+        token = fingerprint(plan)
+        b.setdefault("plans", {}).setdefault(token, dict(plan=plan, offset=offset))
+    else:
+        plan["offset"] = offset
+        token = fingerprint(plan)
+        if kind == "roles":
+            b.setdefault("role_plans", {})[token] = {"plan": plan}
+        else:
+            b.setdefault("basis_plans", {})[token] = plan
+    return token
+
+
+def matches_plan(plan, token, b, receipt):
+    """Replay and live execution use the same project and generation checks."""
+    return (fingerprint(plan) == token and plan["project"] == b["project"]
+            and plan["generation"] == receipt["generation"])
+
+
 def role_plan(b, entries, root=None):
     require(isinstance(entries, dict) and entries, "missing roles")
     pins = {u: role_pin(b, u) for u in entries}
     findings = role_sources(entries, pins, previous_relays(b))
     check_role_spans(root, b, entries)
-    epoch = b["epochs"][-1]
-    plan = dict(project=b["project"], generation=epoch["generation"], entries=entries,
-                pins=pins, findings=findings, offset=Path(epoch["source"]).stat().st_size)
-    token = fingerprint(plan)
-    b.setdefault("role_plans", {})[token] = {"plan": plan}
+    token = record_plan(b, "roles", entries, pins=pins, findings=findings)
     return dict(plan=token, pins=pins, findings=findings, authority_changes=0)
 
 
@@ -3103,8 +3322,7 @@ def apply_roles(b, receipt):
     record = b.get("role_plans", {}).get(token)
     require(record, "unknown role plan")
     plan = record["plan"]
-    require(fingerprint(plan) == token and plan["project"] == b["project"] and plan["entries"]
-            and plan["generation"] == receipt["generation"] and plan["offset"] <= receipt["at"]
+    require(matches_plan(plan, token, b, receipt) and plan["entries"] and plan["offset"] <= receipt["at"]
             and plan["pins"] == {u: role_pin(b, u) for u in plan["entries"]}, "premature, stale or invalid role plan")
     for unit in plan["entries"]:
         b.setdefault("roles", {})[unit] = action["event"]
@@ -3136,14 +3354,10 @@ def inheritance_plan(root, b, request):
     for key in sorted(allowed):
         require(key not in b.get("inheritance", {}), "already inherited")
         entries[key] = pinned_units(root, b, key)
-    generation = b["epochs"][-1]["generation"]
-    plan = {"project": b["project"], "generation": generation, "inventory": fingerprint(b["legacy"]),
-            "entries": entries, "scope": "existing-use-only"}
-    token = fingerprint(plan)
-    b.setdefault("plans", {}).setdefault(token, {"plan": plan,
-        "offset": Path(b["epochs"][-1]["source"]).stat().st_size})
+    scope = "existing-use-only"
+    token = record_plan(b, "inherit", entries, inventory=fingerprint(b["legacy"]), scope=scope)
     return {"plan": token, "decisions": len(entries), "rules": sum(len(v["units"]) for v in entries.values()),
-            "scope": plan["scope"], "entries": entries}
+            "scope": scope, "entries": entries}
 
 
 def pinned_units(root, b, key):
@@ -3170,8 +3384,7 @@ def inherited_changes(b, receipt):
         frozen = b.get("plans", {}).get(token)
         require(frozen and receipt["at"] >= frozen["offset"], "missing or premature inheritance plan")
         plan = frozen["plan"]
-        require(token == fingerprint(plan) and plan["project"] == b["project"]
-                and plan["generation"] == receipt["generation"] and plan["scope"] == "existing-use-only"
+        require(matches_plan(plan, token, b, receipt) and plan["scope"] == "existing-use-only"
                 and plan["inventory"] == fingerprint(b["legacy"]) and plan["entries"],
                 "wrong project, generation or inheritance inventory")
         for key, info in plan["entries"].items():
@@ -3208,17 +3421,6 @@ def inherited_changes(b, receipt):
     return sorted(votes)
 
 
-# Historical support for a particular inherited text. It never substitutes for a vote.
-BASIS = {
-    "matched": ("matched", "내용 확인"),
-    "scoped": ("limited scope", "해당 범위 한정"),
-    "partial": ("partial", "일부 확인"),
-    "documented": ("documented, approval unconfirmed", "문서 확인·승인 근거 미확인"),
-    "relayed": ("relayed, approval unconfirmed", "전달 확인·승인 근거 미확인"),
-    "unconfirmed": ("unconfirmed", "승인 근거 미확인"),
-}
-
-
 def basis_pins(b, entries):
     require(isinstance(entries, dict) and entries, "missing historical findings")
     pins = {}
@@ -3234,11 +3436,7 @@ def basis_pins(b, entries):
 
 
 def basis_plan(b, entries):
-    epoch = b["epochs"][-1]
-    plan = dict(project=b["project"], generation=epoch["generation"], entries=entries,
-                pins=basis_pins(b, entries), offset=Path(epoch["source"]).stat().st_size)
-    token = fingerprint(plan)
-    b.setdefault("basis_plans", {})[token] = plan
+    token = record_plan(b, "basis", entries, pins=basis_pins(b, entries))
     return dict(plan=token, findings=len(entries), authority_changes=0)
 
 
@@ -3247,8 +3445,7 @@ def apply_basis(b, receipt):
     fields(a, ("op", "event", "project", "basis"))
     token = text_field(a["basis"])
     plan = b.get("basis_plans", {}).get(token)
-    require(plan and fingerprint(plan) == token and plan["project"] == b["project"]
-            and plan["generation"] == receipt["generation"] and plan["offset"] <= receipt["at"]
+    require(plan and matches_plan(plan, token, b, receipt) and plan["offset"] <= receipt["at"]
             and plan["pins"] == basis_pins(b, plan["entries"]), "missing or stale historical review")
     for unit, entry in plan["entries"].items():
         b.setdefault("basis", {})[unit] = dict(entry, event=a["event"])
@@ -3259,27 +3456,6 @@ def basis_info(rec):
     f = rec["finding"]
     support = "unconfirmed" if f in ("documented", "relayed") else f
     return dict(finding=f, approval_evidence=support, review=rec["event"])
-
-
-def basis_footer(d, config):
-    """Annotate active inherited rows without exposing private audit locators."""
-    if config.get("_compact_basis"):
-        return ""
-    marks = config.get("_basis", {})
-    rows = config.get("_inheritance", {}).get(d.id, [])
-    visible = [(i, marks.get(f"{d.id}#{i}")) for i, r in enumerate(rows, 1)
-               if r["state"] == "active" and r["verdict"] == "inherited"]
-    if not any(v for _, v in visible):
-        return ""
-    ko = config.get("language") == "ko"
-    groups = {}
-    for i, entry in visible:
-        if entry:
-            groups.setdefault(BASIS[entry["finding"]][int(ko)], []).append(f"#{i}")
-    title = "과거 승인 근거" if ko else "Past approval evidence"
-    if len(groups) == 1 and len(next(iter(groups.values()))) == len(rows):
-        return "<br>" + title + " · " + next(iter(groups))
-    return "<br>" + title + " · " + " / ".join(", ".join(ids) + " " + label for label, ids in groups.items())
 
 
 def inheritance_summary(b):
@@ -3298,53 +3474,6 @@ def attach_inheritance(root, b, config):
                 "inheritance and original rules differ")
     config["_inheritance"] = inherited
     config["_basis"] = b.get("basis", {})
-
-
-def authority_label(rec, ko):
-    if rec["verdict"] == "inherited":
-        return "승계" if ko else "Inherited"
-    cfg = {"language": "ko" if ko else "en"}
-    label = describe(rec["verdict"], cfg)
-    if rec["verdict"] == "operator" or rec.get("evidence"):
-        label += source_note(rec if rec.get("evidence") else {"unavailable": True}, cfg)
-    return label
-
-
-def basis_intro(ko, area, config):
-    lines = authority_intro(ko, area)
-    if config.get("_basis") and config.get("_compact_basis"):
-        lines[-1] = ("> 승계 범위 유지. 과거 승인 근거는 handoff 참조. 미확인은 보류가 아니다." if ko else
-                     "> Keep inherited scope. See handoff for past approvals. Unconfirmed is not held.")
-    elif config.get("_basis"):
-        lines[-1] = ("> 승계는 기존 범위에서 유효하다. 과거 승인 근거는 별도다. 미확인은 보류가 아니다." if ko else
-                     "> Inherited rules retain their scope. Historical findings grant no authority. Unconfirmed does not mean held.")
-    return lines
-
-
-def authority_intro(ko, area):
-    prefix = "../" if area else ""
-    if ko:
-        return [f"> 자동 생성 파일이다. 직접 고치지 않는다. [변경 방법]({prefix}README.md)",
-                "> [현재 규칙](../CURRENT.md)과 함께 적용한다." if area else
-                "> 이 규칙과 참조 문서는 유효하다. 이유 확인과 변경 제안에만 결정 파일을 연다.",
-                "> 승계는 기존 범위에 한한다. 과거 승인 미확인. 새 권한과 제한을 부여하지 않는다."]
-    return [f"> This file is generated. Do not edit. [Changes]({prefix}README.md)",
-            "> Apply with [CURRENT](../CURRENT.md)." if area else
-            "> These rules and their references apply. Read decisions only for reasons or proposed changes.",
-            "> Inherited. Keep existing scope. No new rights or limits. Past approval unverified."]
-
-
-def displayed_rules(d, config):
-    original = d.get("rule")
-    rows = config.get("_inheritance", {}).get(d.id)
-    if rows is None:
-        return original, ""
-    require([digest(s.encode()) for s in original] == [r["hash"] for r in rows], "wrong inherited text")
-    ko = config.get("language") == "ko"
-    visible = [(n, r) for n, r in enumerate(rows, 1) if r["state"] == "active"]
-    if len(visible) == len(rows) and all(r["verdict"] == "inherited" for r in rows):
-        return original, authority_label(rows[0], ko)
-    return [f"[#{n} · {authority_label(r, ko)}] " + original[n-1] for n, r in visible], ""
 
 
 def state_transitions(b, config, rec):
@@ -3682,11 +3811,12 @@ def handoff_summary(root, b):
         report["pages"] = sorted(k for k in projected_pages(root, b) if k != VIEW)
         if b.get("inheritance"):
             report["inheritance"] = inheritance_summary(b)
-        report["guide"] = handoff_guide(load_config(root).get("language") == "ko")
+        ko = load_config(root).get("language") == "ko"
+        report["guide"] = handoff_guide(ko)
         if b.get("basis"):
             report["guide"]["history_basis"] = (
                 "과거 승인 근거는 원래 범위에 한한다. 일부 확인은 나머지가 미확인이라는 뜻이다. 효력은 state를 따른다."
-                if load_config(root).get("language") == "ko" else
+                if ko else
                 "Historical evidence covers only the recorded scope. Partial leaves the remainder unconfirmed. "
                 "An evidence finding never changes current authority or state.")
         if b.get("roles"):
@@ -3845,93 +3975,32 @@ def receipt_check(b, name):
     require(rec, "unknown event")
     path = log_file(b["epochs"][rec["generation"] - 1]["source"])
     require(identify(path) == rec["thread"], "source no longer matches the designated session")
+    grant = rec.get("grant")
     if agent_parts(rec["thread"])[0] != "Codex":
-        grant = rec.get("grant")
         start = grant["at"] if grant else rec["at"]
         original, = list(agent_actions(actor_log(path), path, start, rec["end"], grant["id"] if grant else None))
         require(all(original[k] == rec[k] for k in original), "original action or owner message changed")
-        return {"verified": True, "event": name, "time": rec["timestamp"], "generation": rec["generation"],
-                "operation": rec["action"]["op"], "native_call_sha256": rec["hash"], "user_designation": bool(grant)}
-    with path.open("rb") as f:
-        f.seek(rec["at"])
-        raw = f.readline()
-        require(digest(raw) == rec["hash"] and f.tell() == rec["end"], "original call changed")
-        row = json.loads(raw)
-        p = row["payload"]
-        require(row["type"] == "response_item" and p["call_id"] == rec["call"]
-                and (p["type"], p["name"], p["status"]) == ("custom_tool_call", "exec", "completed")
-                and p["input"].startswith(MARKER.decode())
-                and unique_json(p["input"].split("\n")[0][len(MARKER):]) == rec["action"],
-                "native event does not match this record")
-        grant = rec.get("grant")
-        if grant:
-            f.seek(grant["at"])
-            user = f.readline()
-            payload = json.loads(user)["payload"]
-            require(digest(user) == grant["sha256"] and user_evidence(payload) and payload.get("id") == grant["id"],
-                    "original designation changed")
+    else:
+        with path.open("rb") as f:
+            f.seek(rec["at"])
+            raw = f.readline()
+            require(digest(raw) == rec["hash"] and f.tell() == rec["end"], "original call changed")
+            row = json.loads(raw)
+            p = row["payload"]
+            require(row["type"] == "response_item" and p["call_id"] == rec["call"]
+                    and (p["type"], p["name"], p["status"]) == ("custom_tool_call", "exec", "completed")
+                    and p["input"].startswith(MARKER.decode())
+                    and unique_json(p["input"].split("\n")[0][len(MARKER):]) == rec["action"],
+                    "native event does not match this record")
+            if grant:
+                f.seek(grant["at"])
+                user = f.readline()
+                payload = json.loads(user)["payload"]
+                require(digest(user) == grant["sha256"] and user_evidence(payload) and payload.get("id") == grant["id"],
+                        "original designation changed")
     return {"verified": True, "event": name, "time": rec["timestamp"], "generation": rec["generation"],
             "operation": rec["action"]["op"], "native_call_sha256": rec["hash"],
             "user_designation": bool(grant)}
-
-
-def source_note(item, config):
-    if "evidence" in item:
-        return " · 비공개 원문 연결" if config.get("language") == "ko" else " · private evidence attached"
-    if "unavailable" in item:
-        return " · 원문 미확보" if config.get("language") == "ko" else " · original unavailable"
-    return ""
-
-
-def describe(verdict, config):
-    if config.get("language") == "ko":
-        return {"operator": "사용자 결정 · 신뢰세션 확인 · 사용자 인용 생략", "session": "신뢰세션 결정",
-                "reject": "기각", "propose": "제안", "unknown": "미확정"}[verdict]
-    return {"operator": "Operator decision attested by trusted session · no quote here",
-            "session": "Trusted session decision", "reject": "Rejected", "propose": "Proposal",
-            "unknown": "Unsettled"}[verdict]
-
-
-def project_item(r, config):
-    it = r["item"]
-    k, v = it["id"], r["verdict"]
-    kr = config.get("language") == "ko"
-    status = {"operator": "accepted", "session": "accepted", "reject": "rejected",
-              "propose": "proposed", "unknown": "proposed"}[v]
-    if r.get("next"):
-        status = "superseded by " + r["next"]
-    elif r.get("retired"):
-        status = "deprecated"
-    elif r.get("held"):
-        status = "suspended"
-    meta = {"id": k, "date": day_of(ID.fullmatch(k)[1]), "status": status,
-            "decision-makers": config["owner"] if v == "operator" else ("신뢰세션" if kr else "Trusted session"),
-            "area": it["area"], "scope": it["scope"], "rule": [it["rule"]]}
-    if r.get("previous"):
-        meta["supersedes"] = [r["previous"]]
-    # Render one independently decided obligation per file. Private evidence stays outside Git.
-    lines = ["---"]
-    for name, value in meta.items():
-        if isinstance(value, list):
-            lines.extend([name + ":", *("  - " + canonical(x) for x in value)])
-        else:
-            lines.append(name + ": " + canonical(value))
-    lines.extend(["---", "", "# " + it["title"], "", CONTEXT, "", describe(v, config) + source_note(it, config) + "."])
-    if v == "operator":
-        lines.append("원문 없음" if kr else "No quote on record")
-    if status == "deprecated":
-        lines.extend(["", "## 폐기 이유" if kr else "## Why it was dropped", "",
-                      "신뢰세션이 종료했어요." if kr else "Retired by the trusted session."])
-    if v == "reject":
-        lines.extend(["", "## 거절 이유" if kr else "## Why it was rejected", "",
-                      "신뢰세션 기각. 별도 설명은 선택 사항이에요." if kr else "Rejected by the trusted session. Rationale optional."])
-    raw = "\n".join(lines) + "\n"
-    parsed, body = parse(raw)
-    issues = field_errors(parsed, body, k, config["areas"], config["owner"], config["extended"], reviewed=True)
-    require(not issues and parsed == meta, "invalid projection: " + " | ".join(issues))
-    d = Decision(meta, body)
-    d.folder = d.home
-    return d, raw.encode()
 
 
 def project_files(root, b, config):
@@ -3960,26 +4029,6 @@ def project_files(root, b, config):
     check_links(root, docs, archive, report, extra, planned)
     require(not report.errors, " | ".join(report.errors))
     return output, pages
-
-
-def checksums(files):
-    return {p: digest(raw) for p, raw in files.items()}
-
-
-def sync_directory(folder):
-    fd = os.open(folder, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def disk_hash(root, name):
-    p = path_guard(root, root / name)
-    if not p.exists():
-        return None
-    require(p.is_file(), "not a managed file: " + str(name))
-    return digest(p.read_bytes())
 
 
 def projected_pages(root, b):
@@ -4259,10 +4308,7 @@ def trust_entry(args):
     if args.command not in REVIEW_COMMANDS and not ("trust-project" in config or private_folder(root).exists()):
         return False
     # All writes use the same advisory lock on the project directory, even across a config rename.
-    import fcntl
-    fd = os.open(root / FOLDER, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with locked_directory(root / FOLDER):
         config = load_config(root)
         if args.command == "build":
             b = book_for(root, config)
@@ -4282,8 +4328,6 @@ def trust_entry(args):
             report, found = impact(root, args.id)
             print("\n".join(found))
             return report
-    finally:
-        os.close(fd)
     return False
 
 
@@ -4339,9 +4383,10 @@ def setup_plan(root, args):
                 continue
             guide = path_guard(root, root / key)
             if guide.exists():
-                need(guide.is_file() and guide.stat().st_nlink == 1 and is_utf8(guide),
-                     "Check the local guides. Setup needs regular UTF-8 files.")
+                reason = "Check the local guides. Setup needs regular UTF-8 files."
+                need(guide.is_file() and guide.stat().st_nlink == 1, reason)
                 before[key] = guide.read_bytes()
+                need(decode_document(before[key])[1], reason)
                 (scratch / key).write_bytes(before[key])
         report = populate(scratch, templates, args.lang, args.extended)
         need(not report.errors, "Could not prepare the templates.")
@@ -4379,9 +4424,7 @@ def install_plan(root, before, after, activate=None):
                 with target.open("r+b") as stream:
                     stream.seek(0, os.SEEK_END)
                     applied.append((key, target.stat().st_ino))
-                    stream.write(content[len(before[key]):])
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                    write_synced(stream, content[len(before[key]):])
             else:
                 parent = root
                 for part in Path(key).parts[:-1]:
@@ -4390,9 +4433,7 @@ def install_plan(root, before, after, activate=None):
                         parent.mkdir()
                         created.append(parent)
                 with tempfile.NamedTemporaryFile(dir=target.parent) as staged:
-                    staged.write(content)
-                    staged.flush()
-                    os.fsync(staged.fileno())
+                    write_synced(staged, content)
                     os.link(staged.name, target)
                     applied.append((key, os.fstat(staged.fileno()).st_ino))
                 sync_directory(target.parent)
@@ -4543,8 +4584,6 @@ def watch_report(root, expected=None):
         finally:
             db.close()
         return result
-    except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError, ImportError):
-        return {"local":"unavailable"}
     except Exception:
         return {"local":"unavailable"}
 
@@ -4554,10 +4593,7 @@ def change_file(path, before, after, mode):
     need(not path.is_symlink() and path.is_file() and path.stat().st_nlink==1
          and path.read_bytes()==before, "File changed during setup.")
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as tmp:
-        tmp.write(after)
-        tmp.flush()
-        os.fchmod(tmp.fileno(),mode)
-        os.fsync(tmp.fileno())
+        write_synced(tmp, after, mode=mode)
     try:
         need(not path.is_symlink() and path.stat().st_nlink==1 and path.read_bytes()==before,
              "File changed during setup.")
@@ -4654,6 +4690,7 @@ def wire_local(root, plan, old=None):
 # Only exact builds with compatible stores belong here. A future publisher adds
 # this release's digest to the next build, never a local project's replacement.
 PREVIOUS_OBSERVERS = {
+    "e718a6b6f2c0b8619539cca097b9aa6cf5d4722d5ba5540c86509f337627081d": "2.1.0",
     "201e4e80a7aae80a31b5335c86d3d26a9a7bf39e73da1aa3a2eb46906c5df4f8": "2.1.0-rc.1",
     "abea67ffeb4a34f2876520fac05dac812be1e9ffaffa3dc8caaf8e0f27d3b18e": "2.1.0-rc.2",
     "1654214918fe530964068e2d459368da879f51a961c63d9290f632af4a3baff6": "2.1.0-rc.3",
@@ -4751,10 +4788,7 @@ def managed_upgrade(root, args, prior):
 
 
 def integrated_setup(root,args):
-    import fcntl
-    fd=os.open(root,os.O_RDONLY)
-    try:
-        fcntl.flock(fd,fcntl.LOCK_EX)
+    with locked_directory(root):
         script=regular_local(root,TARGET_SCRIPT)
         prior=script.read_bytes() if script.exists() else None
         if prior and digest(prior) in PREVIOUS_OBSERVERS:
@@ -4793,8 +4827,6 @@ def integrated_setup(root,args):
         report=install_plan(root,before,after,activate=lambda:wire_local(root,plan))
         return dict(result,state="installed",bound=False,language=args.lang,warnings=len(report.warnings),
                     **initial_options(root,ko,required=True))
-    finally:
-        os.close(fd)
 
 
 def initial_options(root, ko, required):
@@ -4904,16 +4936,15 @@ def latest_user(path):
                 p = row.get("payload")
                 if (row.get("type") == "response_item" and isinstance(p, dict)
                         and p.get("type") == "message" and p.get("role") == "user"):
-                    last = (pos, raw, p)
+                    last = (pos, raw, row)
             if last is not None or not start:
                 break
             span *= 2
     need(last is not None, "A current owner message is required.")
-    pos, raw, p = last
-    event = event_content({"service": "Codex"}, raw)
-    need(event and event[0] == "user" and not event[3].lstrip().startswith(("<", "# Files ")),
-         "Use a direct owner message with an address, outside any wrapper or attachment.")
-    return {"id": text_field(event[1]), "at": pos, "sha256": digest(raw)}, event[3], p["content"]
+    pos, raw, row = last
+    message = owner_message(log, row, pos, raw)
+    need(message, "Use a direct owner message with an address, outside any wrapper or attachment.")
+    return message
 
 
 def check_choice(root, config, choice, message, blocks):
@@ -5005,7 +5036,6 @@ def appoint_locked(root, args):
 
 
 def appoint(root, args):
-    import fcntl
     if args.prepare:
         need(args.event is None and args.current != args.phrase,
              "Select --current for an explicit current designation or --phrase for an exact match.")
@@ -5013,25 +5043,20 @@ def appoint(root, args):
         need(not args.current and not args.phrase and re.fullmatch("bind-[0-9a-f]{24}", args.event or ""),
              "Use trust --prepare with --current or --phrase, then record the returned event.")
     need(path_guard(root, root / FOLDER).is_dir(), "Run setup first.")
-    fd = os.open(root / FOLDER, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with locked_directory(root / FOLDER):
         return appoint_locked(root, args)
-    finally:
-        os.close(fd)
 
-ONBOARD = ("setup", "doctor", "trust", "rollback")
+ONBOARD = {
+    "setup": {"--lang", "--extended", "--dry-run", "--phrase"},
+    "doctor": set(),
+    "trust": {"--prepare", "--event", "--current", "--phrase", "--session"},
+    "rollback": {"--dry-run"},
+}
 
 
 def onboard(parser, args):
     import sqlite3
-    allowed = {"--root"}
-    if args.command == "rollback":
-        allowed.add("--dry-run")
-    if args.command == "setup":
-        allowed.update(("--lang", "--extended", "--dry-run", "--phrase"))
-    if args.command == "trust":
-        allowed.update(("--prepare", "--event", "--current", "--phrase", "--session"))
+    allowed = {"--root"} | ONBOARD[args.command]
     flags = [v.split("=", 1)[0] for v in sys.argv[1:] if v.startswith("--")]
     if args.id is not None or not set(flags) <= allowed or len(set(flags)) != len(flags):
         parser.error("unexpected, shortened or repeated option for " + args.command)
@@ -5047,7 +5072,7 @@ def onboard(parser, args):
         else:
             result = appoint(root, args)
         if (args.command == "setup" and not args.dry_run) or (args.command == "trust" and not args.prepare):
-            group_offer(root, result, True)
+            group_offer(root, result)
         print(canonical(result))
         return 0
     except SetupError as error:
@@ -5179,6 +5204,7 @@ def obs_scan(root, db, trigger, initial=False):
     previous = dict(db.execute("SELECT pathhash,stamp FROM files"))
     delta = [(key, previous.get(key), snap.get(key, (None,))[0]) for key in sorted(snap.keys() | previous.keys())
              if previous.get(key) != snap.get(key, (None,))[0]]
+    rows = []
     if not initial and delta:
         groups = dict(db.execute("SELECT pathhash,category FROM files"))
         gen = db.execute("SELECT count(*) FROM events WHERE kind='snapshot'").fetchone()[0]
@@ -5191,7 +5217,7 @@ def obs_scan(root, db, trigger, initial=False):
     db.executemany("INSERT OR REPLACE INTO files VALUES (?,?,?)",
                    [(k, n, snap[k][1]) for k, _, n in delta if n is not None])
     if not initial and lab_enabled(db):
-        review_scan(root, db, delta, seq if delta else None)
+        review_scan(root, db, rows)
     return 0 if initial else len(delta)
 
 
@@ -5256,8 +5282,8 @@ def obs_replay(db, path, start=None, end=None):
                 result = "partial"
                 break
             try:
-                event = event_content(log, raw)
                 row = json.loads(raw)
+                event = event_content(log, row)
                 if event:
                     kind = {"user": "prompt-observed", "assistant": "reply-observed",
                             "call": "tool-call", "result": "tool-output"}.get(event[0])
@@ -5298,7 +5324,6 @@ def obs_status(db):
 
 # M04. Local research records are immutable and never evidence of operator approval.
 R_REF = re.compile(r"RS_[A-Z0-9_]+_([0-9]{8})_[0-9]{3}[A-Z]?#[FAG][0-9]+")
-R_OPS = {}
 
 
 def lab_enabled(db):
@@ -5443,9 +5468,6 @@ def research_cmd(db, root):
         "SELECT ref,target FROM citations WHERE ref<>target")), authority="none")
 
 
-R_OPS.update({"research": research_cmd, "note": note_cmd})
-
-
 # M05. Private analytical edges can point at an existing ruling but cannot issue one.
 def research_present(root):
     if not (root / ".git").exists():
@@ -5568,7 +5590,7 @@ def research_advisory(root, report):
         n = len({e["unit"] for e in rows if e["issues"] or not e["target_current"]})
         if n:
             report.notes.append(f"Local research: revisit {n} rule unit(s). Authority unchanged.")
-        review_advisory(root, db, report)
+        review_advisory(db, report)
     except (OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError, AttributeError,
             subprocess.CalledProcessError, yaml.YAMLError):
         report.notes.append("Local research coverage unavailable. No authority change.")
@@ -5577,14 +5599,15 @@ def research_advisory(root, report):
             db.close()
 
 
-R_OPS.update({"connect": connect_cmd, "trace": trace_cmd})
-
-
 # M06. Compare snapshots, never import or run the observed program.
-def review_paths(root, db):
+def review_index(root, db):
     salt = db.execute("SELECT value FROM meta WHERE key='nonce'").fetchone()[0].encode()
-    files = obs_git(root, "ls-files", "-z", "-c", "-o", "--exclude-standard").split(b"\0")
-    return {digest(salt + f): os.fsdecode(f) for f in files if f}
+    return salt, obs_git(root, "ls-files", "-z", "-c", "-o", "--exclude-standard")
+
+
+def review_paths(root, db):
+    salt, files = review_index(root, db)
+    return {digest(salt + f): os.fsdecode(f) for f in files.split(b"\0") if f}
 
 
 def source_shape(name, raw):
@@ -5686,19 +5709,18 @@ def enable_review(db, root):
     return {"enabled": True, "new": True}
 
 
-def review_scan(root, db, delta, seq):
-    if seq:
+def review_scan(root, db, rows):
+    if rows:
         paths = review_paths(root, db)
-        for key, old, new in delta:
+        for seq, key, old, new, group in rows:
             path = paths.get(key)
-            group = db.execute("SELECT groupname FROM deltas WHERE seq=? AND pathhash=?", (seq,key)).fetchone()[0]
             a = revision_shape(root, db, key, old, path)
             b = revision_shape(root, db, key, new, path)
             signals = change_signals(a, b, group)
             if old and new and old.split(":")[0] != new.split(":")[0]:
                 signals.append("mode-changed")
             db.execute("INSERT INTO reviews VALUES (?,?,?)", (seq, key, canonical(signals)))
-    recover_open(root, db)
+    recover_open(db)
 
 
 def review_items(db):
@@ -5715,9 +5737,6 @@ def review_cmd_local(db, root):
                 disputed=[ref for ref, item in items.items() if item["issues"]])
 
 
-R_OPS.update({"enable": enable_review, "review": review_cmd_local})
-
-
 # M07. Repair the local work record, never the user's decision history.
 def recovery_schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS recovered(ticket TEXT PRIMARY KEY, seq INTEGER, file TEXT, "
@@ -5725,7 +5744,7 @@ def recovery_schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS reminders(reader TEXT PRIMARY KEY, version TEXT)")
 
 
-def recover_open(root, db):
+def recover_open(db):
     """Project append-only observations into replayable, unprivileged work tickets."""
     recovery_schema(db)
     rows = db.execute("SELECT d.seq,d.pathhash,d.old,d.new,d.groupname,r.signals FROM deltas d "
@@ -5747,8 +5766,7 @@ def recover_open(root, db):
             reason = "exact-return"
         elif signals in (["same-python-tree"], ["same-trimmed-text"]):
             reason = "structural-match"
-        elif (group == "record" and signals in (["new-document"], ["document-changed"])) or (
-                group == "other-doc" and signals in (["new-document"], ["document-changed"])):
+        elif group in ("record", "other-doc") and signals in (["new-document"], ["document-changed"]):
             reason = "observed-document"
         else:
             reason = "open"
@@ -5756,50 +5774,59 @@ def recover_open(root, db):
                    (ticket,seq,key,old,new,reason,canonical(signals)))
 
 
-def change_history(db, paths):
+def change_history(db, paths=None):
     """Every sampled file revision, including returns and ordinary documents.
 
     The delta table defines membership. Reconciliation can only affect ordering
     and annotations. A missing classification must never suppress a row.
     """
-    rows = []
+    first, normal = [], []
     for seq, key, old, new, group, channel, ticket, reason, raw in db.execute(
             "SELECT d.seq,d.pathhash,d.old,d.new,d.groupname,e.channel,c.ticket,c.reason,c.signals "
             "FROM deltas d LEFT JOIN events e ON e.seq=d.seq "
             "LEFT JOIN recovered c ON c.seq=d.seq AND c.file=d.pathhash ORDER BY d.seq,d.pathhash"):
-        rows.append(dict(batch=seq, file_id=key, path=paths.get(key), before=old, after=new,
-                         category=group, trigger=channel, ticket=ticket, state=reason or "unclassified",
-                         signals=unique_json(raw) if raw else [],
-                         priority="first" if reason in ("open",None) else "normal"))
-    # Keep the file order inside a batch deterministic and the original
-    # batch numbers intact, independently of review priority.
-    return sorted(rows, key=lambda r: r["priority"]!="first")
+        signals = unique_json(raw) if raw else []
+        priority = reason in ("open", None)
+        state = reason or "unclassified"
+        # A reminder needs the same order, but no private file names or full records.
+        row = (seq, key, state) if paths is None else dict(
+            batch=seq, file_id=key, path=paths.get(key), before=old, after=new, category=group,
+            trigger=channel, ticket=ticket, state=state, signals=signals,
+            priority="first" if priority else "normal")
+        (first if priority else normal).append(row)
+    return first + normal
 
 
-def review_queue(db, root, private=False):
+def review_overview(db, root, *, details=False):
     require(lab_enabled(db), "not activated")
-    # No consumer can close a ticket by declaring itself finished.
     pending = []
-    summary = dict(db.execute("SELECT reason,count(*) FROM recovered GROUP BY reason"))
     for ticket, seq, hashed, prior, current, raw in db.execute(
             "SELECT ticket,seq,file,prior,current,signals FROM recovered WHERE reason='open' ORDER BY seq,file"):
-        pending.append(dict(ticket=ticket,batch=seq,file_id=hashed,before=prior,after=current,
-                            signals=unique_json(raw),basis="observed-change-only"))
+        signals = unique_json(raw)
+        pending.append(dict(ticket=ticket, batch=seq, file_id=hashed, before=prior, after=current,
+                            signals=signals, basis="observed-change-only") if details else ticket)
     items = research_state(db,root)
     links = edge_state(root,db,items)
     affected = [e for e in links if e["issues"] or not e['target_current']]
     info = dict(open_changes=len(pending), revisit_units=len({e["unit"] for e in affected}),
                 gaps=db.execute("SELECT count(*) FROM events WHERE kind='gap'").fetchone()[0],
                 authority="none", history_count=db.execute("SELECT count(*) FROM deltas").fetchone()[0])
+    return info, pending, affected
+
+
+def review_queue(db, root, private=False, *, group=False):
+    info, pending, affected = review_overview(db, root, details=private and not group)
     if private:
         paths = review_paths(root, db)
-        info["history"] = change_history(db, paths)
-        info["history_scope"] = "all observed revisions since activation"
-        info["semantic_review"] = False
-        for row in pending:
-            row['path'] = paths.get(row['file_id'])
-        info.update(tickets=pending, affected=affected, counts=summary,
-                    recovered=sum(summary.values()))
+        info.update(history=change_history(db, paths), history_scope="all observed revisions since activation",
+                    semantic_review=False)
+        if group:
+            info["affected"] = affected
+        else:
+            for row in pending:
+                row["path"] = paths.get(row["file_id"])
+            counts = dict(db.execute("SELECT reason,count(*) FROM recovered GROUP BY reason"))
+            info.update(tickets=pending, affected=affected, counts=counts, recovered=sum(counts.values()))
     return info
 
 
@@ -5875,11 +5902,8 @@ def review_disposition(db, root, data, *, verify=False):
 
 def review_disposition_cli(root, verify):
     """Lock in ledger-then-observer order. Do not advance the decision cursor."""
-    import fcntl
     data = unique_json(sys.stdin.read())
-    fd = os.open(path_guard(root, root / FOLDER), os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with locked_directory(path_guard(root, root / FOLDER)):
         db = obs_db(root, False)
         try:
             result = review_disposition(db, root, data, verify=verify)
@@ -5887,8 +5911,6 @@ def review_disposition_cli(root, verify):
             return result
         finally:
             db.close()
-    finally:
-        os.close(fd)
 
 
 def resolve_change_cmd(db, root):
@@ -5917,14 +5939,14 @@ def resolve_change_cmd(db, root):
     return dict(ticket=ticket, covered=True, authority="none")
 
 
-def review_advisory(root, db, report):
+def review_advisory(db, report):
     if lab_enabled(db):
         row = db.execute("SELECT count(*) FROM recovered WHERE reason='open'").fetchone()
         if row[0]:
             report.notes.append(f"Local changes awaiting review: {row[0]}. No authority change.")
 
 
-def with_observations(root, view, private):
+def with_observations(root, view, private, *, group=False):
     import sqlite3
     db = None
     try:
@@ -5937,7 +5959,7 @@ def with_observations(root, view, private):
                 # This commits only observations. No rulings or read receipts.
                 obs_scan(root, db, "private-handoff")
                 db.commit()
-            info = review_queue(db,root,private)
+            info = review_queue(db, root, private, group=group)
             if private or info['history_count'] or info['open_changes'] or info['revisit_units'] or info['gaps']:
                 view['local_observations'] = info
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, IndexError, AttributeError,
@@ -6011,7 +6033,9 @@ def host_context(db, service, payload, root):
     if event not in ("SessionStart", "UserPromptSubmit"):
         return {}
     try:
-        info = review_queue(db,root,True)
+        info, tickets, affected = review_overview(db, root)
+        review_index(root, db)  # Keep detection of an unavailable Git index.
+        signature = change_history(db)
     except (ValueError, TypeError, IndexError, KeyError, OSError, AttributeError, yaml.YAMLError):
         # A broken or missing book must not roll back an observed change.
         return {}
@@ -6026,12 +6050,11 @@ def host_context(db, service, payload, root):
             b = reference_book(root)
             if (b and not read_only(b) and b["epochs"][-1]["thread"] == actual
                     and source_ready(b["epochs"][-1])):
-                history = info["history"]
+                history = signature
         except (ValueError, OSError, KeyError, TypeError, IndexError, yaml.YAMLError):
             pass
     key = obs_id(db, service, payload["session_id"])
-    stamp = fingerprint([[r["ticket"] for r in info["tickets"]],info["affected"],info["gaps"],
-                         [(r["batch"],r["file_id"],r["state"]) for r in history]])
+    stamp = fingerprint([tickets, affected, info["gaps"], history])
     previous = db.execute("SELECT version FROM reminders WHERE reader=?", (key,)).fetchone()
     db.execute("INSERT OR REPLACE INTO reminders VALUES (?,?)", (key,stamp))
     counts = (info["open_changes"],info["revisit_units"],info["gaps"])
@@ -6048,9 +6071,6 @@ def host_context(db, service, payload, root):
     else:
         msg += " Read the private review queue locally."
     return dict(hookSpecificOutput=dict(hookEventName=event,additionalContext=msg))
-
-
-R_OPS.update({"recover":repair_cmd, "resolve-change":resolve_change_cmd})
 
 
 # Recovery is local to the original checkout. The ledger has its own backup and recovery commands.
@@ -6106,10 +6126,7 @@ def observer_archive(root, args):
 
 def rollback_project(root, args):
     """Retain private history beside the detached installation. Never replace a modified hook."""
-    import fcntl
-    fd=os.open(root,os.O_RDONLY)
-    try:
-        fcntl.flock(fd,fcntl.LOCK_EX)
+    with locked_directory(root):
         folder=path_guard(root,root/LOCAL_WATCH)
         protected(folder)
         meta=regular_local(root,LOCAL_WATCH+"/install.json")
@@ -6180,14 +6197,22 @@ def rollback_project(root, args):
                     p.chmod(mode)
             raise
         return dict(restored="2.0.0",retained=retired.name,authority="none")
-    finally:
-        os.close(fd)
+
+
+# Dispatch only the operations that share a database transaction and (db, root) signature.
+R_OPS = {
+    "note": note_cmd, "research": research_cmd, "connect": connect_cmd, "trace": trace_cmd,
+    "enable": enable_review, "review": review_cmd_local, "recover": repair_cmd,
+    "resolve-change": resolve_change_cmd,
+}
+OBS_MODES = ("init", "scan", "status", "git", "codex", "claude", "agent", "replay", *R_OPS,
+             "close-review", "verify-review", "snapshot", "restore-store")
 
 
 def observe_cli(argv):
     import sqlite3
     parser = argparse.ArgumentParser(description="Local change observation. No decision authority.")
-    parser.add_argument("mode", choices=("init", "scan", "status", "git", "codex", "claude", "agent", "replay", "note", "research", "connect", "trace", "enable", "review", "recover", "resolve-change", "close-review", "verify-review", "snapshot", "restore-store"))
+    parser.add_argument("mode", choices=OBS_MODES)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--file", type=Path)
     parser.add_argument("--start", type=int)
@@ -6265,12 +6290,9 @@ def group_file(folder, name, optional=False):
 
 
 def group_member(root, ident, pin, member=None, transcript=None):
-    import fcntl
     need(root.is_absolute() and root.resolve(strict=True) == root and root.is_dir(),
          "Check the project location.")
-    fd = os.open(path_guard(root, root/FOLDER), os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with locked_directory(path_guard(root, root / FOLDER), blocking=False):
         for rel in (TARGET_SCRIPT, LOCAL_WATCH+"/runner.py"):
             need(digest(regular_local(root, rel).read_bytes()) == pin, "Use one build throughout the group.")
         for path in (private_folder(root), private_folder(root)/"book.json", root/LOCAL_WATCH):
@@ -6286,15 +6308,13 @@ def group_member(root, ident, pin, member=None, transcript=None):
             need(watch_report(root).get("local") == "enabled", "Check local observation.")
             return selected, e
         need(member == selected, "Project changed.")
-        info = with_observations(root, {}, True)["local_observations"]
+        info = with_observations(root, {}, True, group=True)["local_observations"]
         need(info["history_count"] == len(info["history"]), "Incomplete observation.")
         return dict(history=info["history"], total=info["history_count"], first=info["open_changes"],
                     affected=info["affected"], gaps=info["gaps"], coverage="observed"), e
-    finally:
-        os.close(fd)
 
 
-def group_notice(event, folder, data, signature):
+def group_notice(event, data, signature):
     # Project aliases are assigned here. Never copy repository text into the message.
     rows = []
     for key, x in data.items():
@@ -6342,7 +6362,7 @@ def group_receive(folder, cfg, payload):
     if (same and event != "SessionStart" and prior and unique_json(prior)["snapshot"] == signature
             and all(x["coverage"] == "observed" for x in data.values())):
         return {}
-    reply = group_notice(event, folder, data, signature)
+    reply = group_notice(event, data, signature)
     if actor:
         receipt = notice_receipt(actor, reply["hookSpecificOutput"]["additionalContext"])
         write_atom(folder/"last.json", canonical(dict(receipt=receipt, snapshot=signature, event=event)).encode())
@@ -6425,7 +6445,7 @@ def group_connect(folder, selected, preview):
     return dict(result, state="configured-unverified")
 
 
-def group_offer(root, result, ask):
+def group_offer(root, result):
     """Show the question in JSON as well as on an interactive terminal. Never opt in by default."""
     try:
         service = runtime_service()
@@ -6455,7 +6475,7 @@ def group_offer(root, result, ask):
                     "Add this project's change history to the existing group for the same session?")
         result["group"] = dict(question=question, default=False,
                                if_confirmed="python3 scripts/tabulex.py group add .")
-        if ask and current_actor() == e["thread"] and sys.stdin.isatty() and sys.stderr.isatty():
+        if current_actor() == e["thread"] and sys.stdin.isatty() and sys.stderr.isatty():
             print(question + " [y/N] ", end="", file=sys.stderr, flush=True)
             if sys.stdin.readline().strip().casefold() in ("y", "yes", "예", "네"):
                 result["group"] = group_manage("add", [root])
@@ -6489,14 +6509,9 @@ def group_add(folder, cfg, candidates, preview):
 
 
 def group_manage(action, selected=(), preview=False):
-    import fcntl
-    from contextlib import ExitStack
     folder = group_home()
     need(not folder.is_symlink(), "Check the private group folder.")
-    with ExitStack() as stack:
-        lock = os.open(folder.parent, os.O_RDONLY)
-        stack.callback(os.close, lock)
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked_directory(folder.parent):
         if action == "connect":
             need(not folder.exists(), "A group already exists. Check its status before disconnecting.")
             return group_connect(folder, selected, preview)
@@ -6580,7 +6595,7 @@ def main():
     if sys.argv[1:2] == ["observe"]:
         return observe_cli(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("init", "build", "check", "impact", "done") + ONBOARD + REVIEW_COMMANDS)
+    parser.add_argument("command", choices=("init", "build", "check", "impact", "done") + tuple(ONBOARD) + REVIEW_COMMANDS)
     parser.add_argument("id", nargs="?", help="the record to look at, for impact and done")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--documents", action="store_true", help="check only the documents, without any local ledger")
